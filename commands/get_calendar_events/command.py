@@ -113,6 +113,10 @@ def _compose_calendar_message(events: list[dict], date_display: str) -> str:
         f"You have {len(events)} events on {date_display}, including "
         f"{summary_titles}, and {len(events) - 3} more."
     )
+try:
+    from jarvis_command_sdk import CHECKIN_ITEMS, CheckinItem, checkin_items_operation, checkin_items_result
+except ImportError:  # pragma: no cover - pre-0.24.0 SDK: no check-in, everything else works
+    CHECKIN_ITEMS = None
 from get_calendar_events_shared.icloud_calendar_service import ICloudCalendarService
 from get_calendar_events_shared.google_calendar_service import GoogleCalendarService
 from get_calendar_events_shared.date_util import parse_date_array, format_date_display, dates_to_strings
@@ -263,9 +267,36 @@ class ReadCalendarCommand(IJarvisCommand):
                     },
                 },
             )
-        ]
+        ] + ([checkin_items_operation("Your events today and tomorrow")] if CHECKIN_ITEMS else [])
+
+    def _checkin_items(self) -> ContextResult:
+        """Today's and tomorrow's events for Jarvis's check-in (jarvis-server
+        docs/autonomy/ALWAYS-ON.md), as the member the node runs this for. An item's id carries
+        its start, so each occurrence of a recurring event is its own item."""
+        if get_current_user_id() is None:
+            return ContextResult.failed("unknown speaker — no personal calendar")
+        try:
+            service = self._build_calendar_service()
+        except CalendarConfigurationError as exc:
+            return ContextResult.failed(str(exc))
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            events = service.read_events(today, 2)
+        except Exception as exc:  # noqa: BLE001 — upstream flakiness is data
+            logger.warning(f"checkin_items read_events failed: {exc}")
+            return ContextResult.failed(f"calendar unreachable: {exc}")
+        return checkin_items_result(
+            CheckinItem(id=f"{ev.id}@{ev.start_time.isoformat()}", kind="event",
+                        title=(ev.summary or "untitled").strip(),
+                        snippet=("All day. " if ev.is_all_day else "") + (ev.location or ""),
+                        when=ev.start_time.isoformat())
+            for ev in events
+            if ev.id
+        )
 
     def execute_context_operation(self, operation: str, params: dict) -> ContextResult:
+        if CHECKIN_ITEMS and operation == CHECKIN_ITEMS:
+            return self._checkin_items()
         if operation != "availability":
             return ContextResult.failed(f"unsupported context operation '{operation}'")
 
