@@ -90,3 +90,12 @@ def test_events_parse_from_both_servers():
     for report in (RADICALE_REPORT, ICLOUD_REPORT):
         events = svc()._parse_calendar_response(report, day, datetime(2026, 12, 18))
         assert [e.summary for e in events] == ["Dentist & cleaning"], report[:80]
+
+
+def test_ical_dates_utc_local_and_all_day():
+    from get_calendar_events_shared.date_util import parse_ical_datetime
+    # UTC times (common from other calendar apps) show in local time; they were dropped before.
+    assert parse_ical_datetime("20261217T061500Z") == datetime(2026, 12, 17, 1, 15)
+    assert parse_ical_datetime("20261217T061500") == datetime(2026, 12, 17, 6, 15)
+    assert parse_ical_datetime("20261217") == datetime(2026, 12, 17)
+    assert parse_ical_datetime("soon") is None
