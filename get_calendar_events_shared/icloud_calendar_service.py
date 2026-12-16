@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
-from urllib.parse import urlparse
+import html
+import re
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -39,7 +41,7 @@ class CalendarEvent:
 class ICloudCalendarService:
     """Service for interacting with iCloud Calendar using CalDAV protocol"""
 
-    def __init__(self, username: str, password: str, calendar_name: str = "Home"):
+    def __init__(self, username: str, password: str, calendar_name: str = "Home", server_url: str = ""):
         """
         Initialize the iCloud Calendar service
 
@@ -52,8 +54,8 @@ class ICloudCalendarService:
         self.password = password
         self.calendar_name = calendar_name
 
-        # iCloud CalDAV endpoints to try
-        self.base_urls = [
+        # iCloud CalDAV endpoints to try, or the one CalDAV server set in CALENDAR_URL
+        self.base_urls = [server_url.rstrip("/")] if server_url else [
             "https://caldav.icloud.com",
             "https://p01-caldav.icloud.com",
             "https://p02-caldav.icloud.com",
@@ -137,7 +139,8 @@ class ICloudCalendarService:
                                 # Parse the response to find the calendar home URL
                                 calendar_home_url = self._extract_calendar_home_url(calendar_home_response.text)
                                 if calendar_home_url:
-                                    # Use the calendar home URL directly (iCloud returns absolute URLs)
+                                    # iCloud returns absolute URLs; other servers a path
+                                    calendar_home_url = urljoin(base_url + "/", calendar_home_url)
                                     full_calendar_home_url = calendar_home_url
 
                                     # Step 4: List calendars from the calendar home (as per SabreDAV guide)
@@ -210,90 +213,32 @@ class ICloudCalendarService:
             "authenticated": self._authenticated
         }
 
+    @staticmethod
+    def _prop_href(response_text: str, prop: str) -> str | None:
+        """The href inside a DAV property, whatever namespace prefix the server uses (iCloud
+        writes d:/c:, Radicale none or C:)."""
+        m = re.search(r"<(?:[\w-]+:)?%s\b[^>]*>\s*<(?:[\w-]+:)?href\b[^>]*>([^<]+)</" % re.escape(prop),
+                      response_text or "", re.IGNORECASE)
+        return m.group(1).strip() if m else None
+
     def _extract_principal_url(self, response_text: str) -> str:
         """Extract the principal URL from the current-user-principal response"""
-        try:
-            lines = response_text.split('\n')
-            for line in lines:
-                # Look for current-user-principal with or without namespace prefix
-                if ('<current-user-principal' in line and '</current-user-principal>' in line) or \
-                   ('<d:current-user-principal>' in line and '</d:current-user-principal>' in line):
-
-                    # Extract the href value - look for href with or without namespace prefix
-                    if '<href' in line and '</href>' in line:
-                        # Find the start of the href value
-                        href_start = line.find('<href')
-                        if href_start != -1:
-                            # Find the > after href
-                            href_start = line.find('>', href_start) + 1
-                            href_end = line.find('</href>')
-                            if href_start < href_end:
-                                href = line[href_start:href_end]
-                                return href
-            return None
-        except Exception as e:
-            return None
+        return self._prop_href(response_text, "current-user-principal")
 
     def _extract_calendar_home_url(self, response_text: str) -> str:
         """Extract the calendar home URL from the calendar-home-set response"""
-        try:
-            lines = response_text.split('\n')
-            for line in lines:
-                # Look for calendar-home-set with or without namespace prefix
-                if ('<calendar-home-set' in line and '</calendar-home-set>' in line) or \
-                   ('<c:calendar-home-set>' in line and '</c:calendar-home-set>' in line):
-
-                    # Extract the href value - look for href with or without namespace prefix
-                    if '<href' in line and '</href>' in line:
-                        # Find the start of href value
-                        href_start = line.find('<href')
-                        if href_start != -1:
-                            # Find the > after href
-                            href_start = line.find('>', href_start) + 1
-                            href_end = line.find('</href>')
-                            if href_start < href_end:
-                                href = line[href_start:href_end]
-                                return href
-            return None
-        except Exception as e:
-            return None
+        return self._prop_href(response_text, "calendar-home-set")
 
     def _find_calendar_url(self, response_text: str, calendar_name: str) -> str:
-        """Find the URL of a specific calendar by name"""
-        try:
-            lines = response_text.split('\n')
-            current_href = None
-
-            for i, line in enumerate(lines):
-                # Look for href lines
-                if '<href>' in line and '</href>' in line:
-                    href_start = line.find('<href>') + 6
-                    href_end = line.find('</href>')
-                    if href_start < href_end:
-                        current_href = line[href_start:href_end]
-
-                # Look for displayname lines (handle both formats)
-                elif '<displayname' in line and '</displayname>' in line:
-                    # Handle both <displayname>text</displayname> and <displayname xmlns="DAV:">text</displayname>
-                    if 'xmlns="DAV:"' in line:
-                        # Format: <displayname xmlns="DAV:">text</displayname>
-                        name_start = line.find('>', line.find('xmlns="DAV:"')) + 1
-                    else:
-                        # Format: <displayname>text</displayname>
-                        name_start = line.find('<displayname>') + 13
-
-                    name_end = line.find('</displayname>')
-                    if name_start < name_end:
-                        display_name = line[name_start:name_end]
-
-                        # Check if this is the calendar we want (case-insensitive)
-                        if display_name.lower() == calendar_name.lower():
-                            return current_href
-
-            return None
-
-        except Exception as e:
-            return None
+        """Find the URL of a specific calendar by name: the href of the <response> whose
+        displayname matches (case-insensitive), on one line or many, with any namespace prefix."""
+        p = r"(?:[\w-]+:)?"
+        for block in re.findall(r"<%sresponse\b[^>]*>(.*?)</%sresponse>" % (p, p), response_text or "", re.S | re.I):
+            href = re.search(r"<%shref\b[^>]*>([^<]+)</" % p, block, re.I)
+            name = re.search(r"<%sdisplayname\b[^>]*>([^<]*)</" % p, block, re.I)
+            if href and name and name.group(1).strip().lower() == calendar_name.lower():
+                return href.group(1).strip()
+        return None
 
     def read_events(self, date: Optional[datetime] = None, look_ahead_days: int = 1) -> List[CalendarEvent]:
         """
@@ -420,40 +365,17 @@ class ICloudCalendarService:
         events = []
 
         try:
-            # Parse the CalDAV XML response to extract calendar-data
-            lines = response_text.split('\n')
-            in_calendar_data = False
-            calendar_data = ""
-
-            for line in lines:
-                if '<calendar-data' in line:
-                    in_calendar_data = True
-                    # Extract the content after the opening tag
-                    start_tag_end = line.find('>') + 1
-                    if start_tag_end > 0:
-                        calendar_data += line[start_tag_end:]
-                elif '</calendar-data>' in line:
-                    in_calendar_data = False
-                    # Extract the content before the closing tag
-                    end_tag_start = line.find('</calendar-data>')
-                    if end_tag_start > 0:
-                        calendar_data += line[:end_tag_start]
-
-                    # Parse this event's iCal content immediately
-                    if calendar_data.strip():
-                        event_events = self._parse_ical_content(calendar_data, start_date, end_date)
-                        events.extend(event_events)
-
-                    # Reset for next event
-                    calendar_data = ""
-                elif in_calendar_data:
-                    calendar_data += line + '\n'
-
-            # Parse any remaining calendar data
-            if calendar_data.strip():
-                event_events = self._parse_ical_content(calendar_data, start_date, end_date)
-                events.extend(event_events)
-
+            # Each response's calendar-data, whatever namespace prefix and line breaks the
+            # server uses (iCloud: one element per line; Radicale: C:, all on one line).
+            p = r"(?:[\w-]+:)?"
+            for data in re.findall(r"<%scalendar-data\b[^>]*>(.*?)</%scalendar-data>" % (p, p), response_text or "", re.S | re.I):
+                data = data.strip()
+                if data.startswith("<![CDATA[") and data.endswith("]]>"):
+                    data = data[9:-3]
+                else:
+                    data = html.unescape(data)
+                if data.strip():
+                    events.extend(self._parse_ical_content(data, start_date, end_date))
             return events
 
         except Exception as e:

@@ -359,9 +359,10 @@ class ReadCalendarCommand(IJarvisCommand):
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
                 raise CalendarConfigurationError("Missing iCloud calendar credentials")
+            server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
             return self._get_or_create_service(
-                ("icloud", str(username), str(password), default_calendar or "default"),
-                lambda: ICloudCalendarService(username, password, default_calendar or "default"),
+                ("icloud", str(username), str(password), default_calendar or "default", str(server_url)),
+                lambda: ICloudCalendarService(username, password, default_calendar or "default", server_url),
             )
 
         raise CalendarConfigurationError(f"Unsupported calendar type: {calendar_type}")
@@ -428,6 +429,7 @@ class ReadCalendarCommand(IJarvisCommand):
             secrets.extend([
                 JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
                 JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
+                JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
             ])
         return secrets
 
@@ -438,6 +440,7 @@ class ReadCalendarCommand(IJarvisCommand):
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
+            JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
             JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
             JarvisSecret("GOOGLE_ACCESS_TOKEN", "Google OAuth access token (auto-populated)", "user", "string", friendly_name="Access Token"),
             JarvisSecret("GOOGLE_REFRESH_TOKEN", "Google OAuth refresh token (auto-populated)", "user", "string", friendly_name="Refresh Token"),
