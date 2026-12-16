@@ -217,6 +217,7 @@ class AddEventCommand(IJarvisCommand):
             secrets.extend([
                 JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
                 JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
+                JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
             ])
         return secrets
 
@@ -364,7 +365,8 @@ class AddEventCommand(IJarvisCommand):
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
                 return False, "Your iCloud calendar credentials aren't set up yet."
-            service = ICloudCalendarService(username, password, default_calendar or "default")
+            server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
+            service = ICloudCalendarService(username, password, default_calendar or "default", server_url)
             return bool(service.add_event(event_data)), None
 
         return False, f"Unsupported calendar type: {calendar_type}"

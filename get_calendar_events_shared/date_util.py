@@ -1,4 +1,5 @@
 import time
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -191,33 +192,14 @@ def parse_ical_datetime(datetime_str: str, timezone_info: str = None, target_tim
         return None
 
     try:
-        # Handle different iCal datetime formats
-        if 'T' in datetime_str:
-            # Format: 20250817T070000 (YYYYMMDDTHHMMSS)
-            if len(datetime_str) == 15:  # YYYYMMDDTHHMMSS
-                year = int(datetime_str[0:4])
-                month = int(datetime_str[4:6])
-                day = int(datetime_str[6:8])
-                hour = int(datetime_str[9:11])
-                minute = int(datetime_str[11:13])
-                second = int(datetime_str[13:15])
-
-                # Create datetime object
-                dt = datetime(year, month, day, hour, minute, second)
-
-                # For now, don't do timezone conversion - just return the time as parsed
-                # The iCal data already has the correct timezone information
-                # TODO: Implement proper timezone conversion using pytz or zoneinfo
-                pass
-
-                return dt
-            elif len(datetime_str) == 8:  # YYYYMMDD (all-day event)
-                year = int(datetime_str[0:4])
-                month = int(datetime_str[4:6])
-                day = int(datetime_str[6:8])
-
-                return datetime(year, month, day)
-
+        s = datetime_str.strip()
+        if s.endswith('Z') and len(s) == 16:  # UTC: 20250817T110000Z, shown in target_timezone
+            dt = datetime.strptime(s[:-1], '%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo('UTC'))
+            return dt.astimezone(ZoneInfo(target_timezone)).replace(tzinfo=None)
+        if len(s) == 15 and 'T' in s:  # YYYYMMDDTHHMMSS, floating or TZID local time, as given
+            return datetime.strptime(s, '%Y%m%dT%H%M%S')
+        if len(s) == 8:  # YYYYMMDD (all-day event)
+            return datetime.strptime(s, '%Y%m%d')
         return None
 
     except Exception as e:

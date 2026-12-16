@@ -1,6 +1,6 @@
 # jarvis-cmd-calendar
 
-Calendar integration for [Jarvis](https://github.com/alexberardi/jarvis-node-setup). Supports iCloud CalDAV and Google Calendar.
+Calendar integration for [Jarvis](https://github.com/alexberardi/jarvis-node-setup). Supports iCloud, any CalDAV server and Google Calendar.
 
 ## Install
 
@@ -28,6 +28,7 @@ python scripts/command_store.py install --url https://github.com/alexberardi/jar
 | Provider | Auth | Setup |
 |----------|------|-------|
 | iCloud | App-specific password | Set CALENDAR_USERNAME + CALENDAR_PASSWORD |
+| Other CalDAV (Nextcloud, Radicale, Fastmail…) | Username + password | Also set CALENDAR_URL to the server |
 | Google | OAuth2 | Authenticate via mobile app |
 
 ## Structure

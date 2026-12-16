@@ -91,7 +91,7 @@ class _FakeICloudService:
 
     instances: list = []
 
-    def __init__(self, username, password, calendar_name="Home"):
+    def __init__(self, username, password, calendar_name="Home", server_url=""):
         self.username = username
         self.password = password
         self.calendar_name = calendar_name
