@@ -117,6 +117,11 @@ try:
     from jarvis_command_sdk import CHECKIN_ITEMS, CheckinItem, checkin_items_operation, checkin_items_result
 except ImportError:  # pragma: no cover - pre-0.24.0 SDK: no check-in, everything else works
     CHECKIN_ITEMS = None
+# Board tiles came with SDK 0.25.0; on an older node the command works and offers no tile.
+try:
+    from jarvis_command_sdk import BoardTile, ListTile, TileNotice, TileRow
+except ImportError:  # pragma: no cover - older SDK
+    BoardTile = ListTile = TileNotice = TileRow = None
 from get_calendar_events_shared.icloud_calendar_service import ICloudCalendarService
 from get_calendar_events_shared.google_calendar_service import GoogleCalendarService
 from get_calendar_events_shared.date_util import parse_date_array, format_date_display, dates_to_strings
@@ -232,6 +237,61 @@ class ReadCalendarCommand(IJarvisCommand):
         return [
             JarvisParameter("resolved_datetimes", "array<datetime>", description="Date keys like 'today', 'tomorrow', 'yesterday', 'this_weekend', 'next_week', etc. The server resolves these to actual dates.", required=True)
         ]
+
+    # ── Board tile (jarvis-server docs/PACKAGE-TILES.md) ──────────────────
+    # Personal (P2): the node runs tile_data as the viewer, so the user-scoped secrets below are
+    # the viewer's own; a viewer without a calendar gets a notice, never someone else's events.
+
+    @property
+    def board_tiles(self) -> list:
+        if BoardTile is None:
+            return []
+        # The store's sample (SDK 0.26.0); an older SDK's BoardTile has no preview.
+        preview = {}
+        if "preview" in getattr(BoardTile, "__dataclass_fields__", {}):
+            preview["preview"] = ListTile(rows=[
+                TileRow("9:00 AM · Team standup", "Zoom"),
+                TileRow("12:30 PM · Lunch with Maya", "Tatte, Charles St"),
+                TileRow("3:15 PM · Dentist", "Main Street Dental"),
+                TileRow("6:00 PM · Soccer practice", "Riverside Field"),
+            ])
+        return [
+            BoardTile(
+                id="today",
+                title="Today's events",
+                shape="list",
+                description="The viewer's own calendar events today, with times and places",
+                scope="personal",
+                refresh_seconds=900,
+                **preview,
+            ),
+        ]
+
+    def tile_data(self, tile_id: str, params: dict[str, Any], request_info: RequestInformation):
+        if tile_id != "today":
+            raise ValueError(f"Unknown tile {tile_id!r}")
+        connect = TileNotice("Connect your calendar to see your events: open Calendar in the Jarvis app's package settings")
+        if getattr(request_info, "user_id", None) is None and get_current_user_id() is None:
+            return connect
+        try:
+            service = self._build_calendar_service()
+        except CalendarConfigurationError:
+            return connect
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        events = service.read_events(today, 1)
+        # Same check as run(): iCloud answers [] when its sign-in failed.
+        if getattr(service, "_authenticated", True) is False:
+            raise ValueError("Calendar sign-in failed: check your calendar settings")
+        events = sorted(events, key=lambda ev: (not ev.is_all_day, ev.start_time))
+        rows = [
+            TileRow(
+                ("All day" if ev.is_all_day else ev.start_time.strftime("%I:%M %p").lstrip("0"))
+                + " · " + ((ev.summary or "").strip() or "Untitled"),
+                ev.location or None,
+            )
+            for ev in events
+        ]
+        return ListTile(rows=rows, empty="Nothing on your calendar today")
 
     # ── Context provider (plan-time availability) ─────────────────────────
     #
