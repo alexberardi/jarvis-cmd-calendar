@@ -1,7 +1,7 @@
 name: "get_calendar_events"
 display_name: "Calendar (iCloud & Google)"
 description: "Read calendar events for today, tomorrow, this weekend, or any date range. Supports iCloud CalDAV and Google Calendar. Includes upcoming event alert agent."
-version: "0.4.1"
+version: "0.5.0"
 min_jarvis_version: "0.1.115"
 # Node v0.1.115 is the first release with floor enforcement AND secret
 # value_type "user" (needed for CALENDAR_AGENT_USER); SDK 0.3.4 likewise.
@@ -23,7 +23,7 @@ secrets:
   - key: CALENDAR_TYPE
     scope: user
     value_type: string
-    description: "Calendar provider: 'icloud' (default) or 'google'"
+    description: "Calendar provider: 'icloud' (default), 'google' or 'caldav' (another CalDAV server)"
     is_sensitive: false
   - key: CALENDAR_DEFAULT_NAME
     scope: user
@@ -42,7 +42,7 @@ secrets:
   - key: CALENDAR_URL
     scope: user
     value_type: string
-    description: "CalDAV server URL (Nextcloud, Radicale, Fastmail…); leave blank for iCloud"
+    description: "CalDAV server URL (Nextcloud, Radicale, Fastmail…), for Calendar Type 'caldav'"
     is_sensitive: false
   - key: GOOGLE_CLIENT_ID
     scope: integration

@@ -68,6 +68,7 @@ class ICloudCalendarService:
         self._auth_cache_time = None
         self._auth_cache_duration = 3600  # 1 hour cache
         self.calendar_home_url = None
+        self.calendar_names: List[str] = []
 
     def authenticate(self) -> bool:
         """
@@ -166,6 +167,7 @@ class ICloudCalendarService:
                                         # Success! We've completed the full CalDAV discovery sequence
                                         self._authenticated = True
                                         self.calendar_home_url = calendar_home_url
+                                        self.calendar_names = self._calendar_names(list_response.text)
                                         self._auth_cache_time = datetime.now()
                                         logger.info("Authentication successful, caching credentials for 1 hour")
                                         return True
@@ -553,30 +555,23 @@ END:VCALENDAR"""
             return False
 
     def get_calendar_list(self) -> List[str]:
-        """
-        Get list of available calendars
-
-        Returns:
-            List of calendar names
-        """
+        """Names of the account's calendars, as discovery found them ([] if it fails)."""
         if not self._authenticated and not self.authenticate():
             return []
+        return self.calendar_names
 
-        try:
-            # Query for available calendars
-            response = self.session.request('PROPFIND', f"{self.base_url}/{self.username}/calendars/")
-
-            if response.status_code == 200:
-                # Parse response to extract calendar names
-                # This would need proper XML parsing in a real implementation
-                return [self.calendar_name]  # Placeholder
-            else:
-                return []
-
-        except Exception as e:
-            return []
-
-
+    @staticmethod
+    def _calendar_names(response_text: str) -> List[str]:
+        """Display names of the calendar collections in a Depth-1 PROPFIND answer (not the
+        home itself, nor iCloud's scheduling inbox/outbox)."""
+        p = r"(?:[\w-]+:)?"
+        names = []
+        for block in re.findall(r"<%sresponse\b[^>]*>(.*?)</%sresponse>" % (p, p), response_text or "", re.S | re.I):
+            rtype = re.search(r"<%sresourcetype\b[^>]*>(.*?)</%sresourcetype>" % (p, p), block, re.S | re.I)
+            name = re.search(r"<%sdisplayname\b[^>]*>([^<]+)</" % p, block, re.I)
+            if rtype and name and re.search(r"<%scalendar[\s/>]" % p, rtype.group(1), re.I):
+                names.append(html.unescape(name.group(1).strip()))
+        return names
 
     def _parse_ical_content(self, ical_content: str, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
         """
