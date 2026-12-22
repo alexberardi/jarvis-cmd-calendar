@@ -54,6 +54,7 @@ logger = JarvisLogger(service="jarvis-node")
 
 # Default OAuth client ID — same Google Cloud project as the read command.
 _DEFAULT_CLIENT_ID = "683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec.apps.googleusercontent.com"
+_CALENDAR_TYPES = ["icloud", "google", "caldav"]  # iCloud, Google, other CalDAV server
 
 # How long an idempotency record is retained. Long enough to absorb any
 # dispatch retry / timeout-after-success window; well short of forever so the
@@ -206,18 +207,23 @@ class AddEventCommand(IJarvisCommand):
         # Reuse the read command's calendar credentials — no new secrets.
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
-            JarvisSecret("CALENDAR_TYPE", "Type of calendar service (icloud, google)", "user", "string", is_sensitive=False, friendly_name="Calendar Type"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type == "google":
             secrets.append(
                 JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
             )
+        elif cal_type == "caldav":
+            secrets.extend([
+                JarvisSecret("CALENDAR_URL", "CalDAV server URL", "user", "string", is_sensitive=False, friendly_name="Server URL"),
+                JarvisSecret("CALENDAR_USERNAME", "Username on the CalDAV server", "user", "string", is_sensitive=False, friendly_name="Username"),
+                JarvisSecret("CALENDAR_PASSWORD", "Password on the CalDAV server", "user", "string", friendly_name="Password"),
+            ])
         else:
             secrets.extend([
-                JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
-                JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
-                JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
+                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID"),
+                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password"),
             ])
         return secrets
 
@@ -360,12 +366,14 @@ class AddEventCommand(IJarvisCommand):
             )
             return bool(service.create_event(event_data)), None
 
-        if calendar_type == "icloud":
+        if calendar_type in ("icloud", "caldav"):
             username = self._storage.get_secret("CALENDAR_USERNAME", scope="user")
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
-                return False, "Your iCloud calendar credentials aren't set up yet."
+                return False, "Your calendar username and password aren't set up yet."
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
+            if calendar_type == "caldav" and not server_url:
+                return False, "Your CalDAV server URL isn't set up yet."
             service = ICloudCalendarService(username, password, default_calendar or "default", server_url)
             return bool(service.add_event(event_data)), None
 

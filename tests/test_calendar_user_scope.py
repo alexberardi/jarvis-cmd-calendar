@@ -180,11 +180,23 @@ def test_find_configured_google_needs_access_token(user_resolution):
     assert user_resolution.find_configured_user_ids() == [3]
 
 
+def test_find_configured_counts_other_caldav(user_resolution):
+    _install_secret_service(
+        rows=[_row("CALENDAR_TYPE", 6)],
+        values={
+            ("CALENDAR_TYPE", 6): "caldav",
+            ("CALENDAR_USERNAME", 6): "a@x.com",
+            ("CALENDAR_PASSWORD", 6): "pw",
+        },
+    )
+    assert user_resolution.find_configured_user_ids() == [6]
+
+
 def test_find_configured_skips_unsupported_type_and_null_user(user_resolution):
     _install_secret_service(
         rows=[_row("CALENDAR_TYPE", 5), _row("CALENDAR_USERNAME", None)],
         values={
-            ("CALENDAR_TYPE", 5): "caldav",  # not a supported provider
+            ("CALENDAR_TYPE", 5): "exchange",  # not a supported provider
             ("CALENDAR_USERNAME", 5): "a@x.com",
             ("CALENDAR_PASSWORD", 5): "pw",
         },

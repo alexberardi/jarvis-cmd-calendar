@@ -132,6 +132,10 @@ logger = JarvisLogger(service="jarvis-node")
 # Default OAuth client ID — same Google Cloud project as Gmail.
 # Users can override via GOOGLE_CLIENT_ID secret if they prefer their own.
 _DEFAULT_CLIENT_ID = "683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec.apps.googleusercontent.com"
+# The phone signs in with the default client through this reversed-client-id redirect (as
+# jarvis-cmd-email's Gmail does), so sign-in does not need jarvisd's oauth.relay_url.
+_NATIVE_REDIRECT_URI = "com.googleusercontent.apps.683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec:/oauthredirect"
+_CALENDAR_TYPES = ["icloud", "google", "caldav"]  # iCloud, Google, other CalDAV server
 
 
 class CalendarConfigurationError(RuntimeError):
@@ -414,18 +418,42 @@ class ReadCalendarCommand(IJarvisCommand):
                 ),
             )
 
-        if calendar_type == "icloud":
+        if calendar_type in ("icloud", "caldav"):
             username = self._storage.get_secret("CALENDAR_USERNAME", scope="user")
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
-                raise CalendarConfigurationError("Missing iCloud calendar credentials")
+                raise CalendarConfigurationError("Missing calendar username or password")
+            # Also honored under icloud: users set it there before the caldav type existed.
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
+            if calendar_type == "caldav" and not server_url:
+                raise CalendarConfigurationError("Missing the CalDAV server URL")
             return self._get_or_create_service(
                 ("icloud", str(username), str(password), default_calendar or "default", str(server_url)),
                 lambda: ICloudCalendarService(username, password, default_calendar or "default", server_url),
             )
 
         raise CalendarConfigurationError(f"Unsupported calendar type: {calendar_type}")
+
+    def _connection_note(self, service: Any, user_id: Any) -> str:
+        """Once per user and CalDAV account: say the calendar is connected and name its calendars.
+
+        The SDK has no hook that runs when secrets are saved, so the first read after setup
+        is the connection check.
+        """
+        names = getattr(service, "calendar_names", None)
+        if not names:
+            return ""
+        key = f"connected:{user_id}"
+        account = {"account": f"{getattr(service, 'username', '')}@{getattr(service, 'base_url', '')}"}
+        try:
+            if self._storage.get(key) == account:
+                return ""
+            self._storage.save(key, account)
+        except Exception as exc:  # noqa: BLE001 — a storage hiccup must not fail the read
+            logger.warning(f"connection note storage failed: {exc}")
+            return ""
+        listed = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
+        return f"Your calendar is connected. I can see {listed}. "
 
     def _get_calendar_type(self) -> str:
         """Read CALENDAR_TYPE from DB, defaulting to 'icloud'."""
@@ -455,48 +483,56 @@ class ReadCalendarCommand(IJarvisCommand):
                 "> **Advanced**: A default OAuth client ID is provided. "
                 "To use your own, set the **Client ID** field before authenticating.\n"
             )
+        if cal_type == "caldav":
+            return (
+                "## Other CalDAV calendar\n\n"
+                "For Nextcloud, Fastmail, Radicale and other CalDAV servers.\n\n"
+                "- **Server URL**: your server's CalDAV address (e.g. `https://cloud.example.com/remote.php/dav`)\n"
+                "- **Username** and **Password**: your account on that server "
+                "(an app password if the server offers them)\n"
+                "- **Default Calendar**: the calendar to use (e.g. `Home`); blank for the default\n\n"
+                "The first time you ask Jarvis about your calendar, it tells you it is connected "
+                "and names the calendars it found.\n"
+            )
         return (
             "## Apple iCloud Calendar\n\n"
-            "Jarvis connects to your iCloud calendar using an **app-specific password** "
-            "(not your main Apple ID password).\n\n"
-            "### Generate an App-Specific Password\n\n"
-            "1. Go to [appleid.apple.com](https://appleid.apple.com) and sign in\n"
-            "2. In the **Sign-In and Security** section, click **App-Specific Passwords**\n"
-            "3. Click **+** to generate a new password\n"
-            "4. Name it something like `Jarvis Calendar`\n"
-            "5. Copy the generated password (format: `xxxx-xxxx-xxxx-xxxx`)\n\n"
-            "### Configure Jarvis\n\n"
-            "- **Username**: Your Apple ID email (e.g., `you@icloud.com`)\n"
-            "- **Password**: The app-specific password from step 5\n"
-            "- **Default Calendar**: The exact name of your calendar (e.g., `Home`, `Work`). "
-            "Leave blank to use all calendars.\n\n"
-            "> **Note**: If you have two-factor authentication enabled (most accounts do), "
-            "you **must** use an app-specific password. Your regular password will not work.\n"
+            "1. Open [Apple's App-Specific Passwords page](https://account.apple.com/account/manage/section/security), "
+            "sign in, and under **App-Specific Passwords** tap **+** (name it `Jarvis`).\n"
+            "2. Copy the password Apple shows you: it looks like `xxxx-xxxx-xxxx-xxxx`.\n"
+            "3. Paste it into **Password** below, and put your Apple ID email in **Apple ID**.\n\n"
+            "Don't use your normal Apple ID password: Apple only lets apps in with an app-specific one.\n\n"
+            "The first time you ask Jarvis about your calendar, it tells you it is connected "
+            "and names the calendars it found (put one in **Default Calendar** to read just that one).\n"
         )
 
     @property
     def required_secrets(self) -> List[IJarvisSecret]:
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
-            JarvisSecret("CALENDAR_TYPE", "Type of calendar service (icloud, google)", "user", "string", is_sensitive=False, friendly_name="Calendar Type"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type == "google":
             secrets.append(
                 JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
             )
+        elif cal_type == "caldav":
+            secrets.extend([
+                JarvisSecret("CALENDAR_URL", "CalDAV server URL", "user", "string", is_sensitive=False, friendly_name="Server URL"),
+                JarvisSecret("CALENDAR_USERNAME", "Username on the CalDAV server", "user", "string", is_sensitive=False, friendly_name="Username"),
+                JarvisSecret("CALENDAR_PASSWORD", "Password on the CalDAV server", "user", "string", friendly_name="Password"),
+            ])
         else:
             secrets.extend([
-                JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
-                JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
-                JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
+                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID"),
+                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password"),
             ])
         return secrets
 
     @property
     def all_possible_secrets(self) -> List[IJarvisSecret]:
         return [
-            JarvisSecret("CALENDAR_TYPE", "Type of calendar service (icloud, google)", "user", "string", is_sensitive=False, friendly_name="Calendar Type"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
@@ -532,6 +568,8 @@ class ReadCalendarCommand(IJarvisCommand):
             extra_authorize_params={"access_type": "offline", "prompt": "consent"},
             requires_background_refresh=True,
             refresh_token_secret_key="GOOGLE_REFRESH_TOKEN",
+            # The reversed-client-id scheme belongs to the default client only.
+            native_redirect_uri=_NATIVE_REDIRECT_URI if client_id == _DEFAULT_CLIENT_ID else None,
         )
 
     def store_auth_values(self, values: dict[str, str]) -> None:
@@ -819,7 +857,7 @@ class ReadCalendarCommand(IJarvisCommand):
                 # Always pre-compose a spoken summary so the command-center
                 # voice fast-path speaks it directly (skipping the formatting
                 # LLM, which otherwise risks generic filler like "Task completed.").
-                ctx["message"] = _compose_calendar_message(formatted_events, date_display)
+                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + _compose_calendar_message(formatted_events, date_display)
                 return CommandResponse.follow_up_response(context_data=ctx)
             else:
                 # No events found
@@ -837,7 +875,7 @@ class ReadCalendarCommand(IJarvisCommand):
                     "target_dates": dates_to_strings(target_dates),
                     "date_display": date_display,
                 }
-                ctx["message"] = f"You have nothing on your calendar for {date_display}."
+                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + f"You have nothing on your calendar for {date_display}."
                 return CommandResponse.follow_up_response(context_data=ctx)
 
         except Exception as e:

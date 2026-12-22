@@ -57,8 +57,8 @@ def find_configured_user_ids() -> list[int]:
             if calendar_type == "google":
                 if get_secret_value("GOOGLE_ACCESS_TOKEN", "user", user_id=uid):
                     usable.append(uid)
-            elif calendar_type == "icloud":
-                # Match the command's run() branch: iCloud needs both creds.
+            elif calendar_type in ("icloud", "caldav"):
+                # Match the command's run() branch: CalDAV needs both creds.
                 if get_secret_value(
                     "CALENDAR_USERNAME", "user", user_id=uid
                 ) and get_secret_value("CALENDAR_PASSWORD", "user", user_id=uid):
