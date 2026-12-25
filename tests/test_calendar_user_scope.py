@@ -192,6 +192,15 @@ def test_find_configured_counts_other_caldav(user_resolution):
     assert user_resolution.find_configured_user_ids() == [6]
 
 
+def test_find_configured_counts_microsoft_on_type_alone(user_resolution):
+    # The token is in the shared sign-in, read per person when the agent runs.
+    _install_secret_service(
+        rows=[_row("CALENDAR_TYPE", 7)],
+        values={("CALENDAR_TYPE", 7): "microsoft"},
+    )
+    assert user_resolution.find_configured_user_ids() == [7]
+
+
 def test_find_configured_skips_unsupported_type_and_null_user(user_resolution):
     _install_secret_service(
         rows=[_row("CALENDAR_TYPE", 5), _row("CALENDAR_USERNAME", None)],

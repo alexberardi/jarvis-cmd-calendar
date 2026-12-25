@@ -1,7 +1,7 @@
 name: "get_calendar_events"
-display_name: "Calendar (iCloud & Google)"
-description: "Read calendar events for today, tomorrow, this weekend, or any date range. Supports iCloud CalDAV and Google Calendar. Includes upcoming event alert agent."
-version: "0.5.0"
+display_name: "Calendar (iCloud, Google & Outlook)"
+description: "Read calendar events for today, tomorrow, this weekend, or any date range. Supports iCloud, any CalDAV server, Google Calendar and Outlook / Microsoft 365. Includes upcoming event alert agent."
+version: "0.6.0"
 min_jarvis_version: "0.1.115"
 # Node v0.1.115 is the first release with floor enforcement AND secret
 # value_type "user" (needed for CALENDAR_AGENT_USER); SDK 0.3.4 likewise.
@@ -13,7 +13,7 @@ author:
   github: "alexberardi"
 categories: ["productivity", "calendar"]
 platforms: ["darwin", "linux"]
-keywords: ["calendar", "events", "schedule", "icloud", "google calendar", "appointments", "meetings"]
+keywords: ["calendar", "events", "schedule", "icloud", "google calendar", "outlook", "microsoft 365", "appointments", "meetings"]
 
 packages:
   - name: caldav
@@ -23,7 +23,7 @@ secrets:
   - key: CALENDAR_TYPE
     scope: user
     value_type: string
-    description: "Calendar provider: 'icloud' (default), 'google' or 'caldav' (another CalDAV server)"
+    description: "Calendar provider: 'icloud' (default), 'google', 'microsoft' (Outlook / Microsoft 365, through the shared Microsoft sign-in) or 'caldav' (another CalDAV server)"
     is_sensitive: false
   - key: CALENDAR_DEFAULT_NAME
     scope: user

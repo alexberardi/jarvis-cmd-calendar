@@ -50,12 +50,12 @@ def test_custom_client_gets_no_native_redirect(read_cls):
 
 # --- pick-list -----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("cal_type", ["icloud", "google", "caldav"])
+@pytest.mark.parametrize("cal_type", ["icloud", "google", "microsoft", "caldav"])
 def test_calendar_type_is_a_pick_list_everywhere(read_cls, add_cls, cal_type):
     read = _cmd(read_cls, {"CALENDAR_TYPE": cal_type})
     add = _cmd(add_cls, {"CALENDAR_TYPE": cal_type})
     for secrets in (read.required_secrets, read.all_possible_secrets, add.required_secrets):
-        assert _by_key(secrets)["CALENDAR_TYPE"].enum_values == ["icloud", "google", "caldav"]
+        assert _by_key(secrets)["CALENDAR_TYPE"].enum_values == ["icloud", "google", "microsoft", "caldav"]
 
 
 @pytest.mark.parametrize("cls_name", ["read_cls", "add_cls"])
