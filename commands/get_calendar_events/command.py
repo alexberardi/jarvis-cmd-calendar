@@ -135,7 +135,8 @@ _DEFAULT_CLIENT_ID = "683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec.apps.googleu
 # The phone signs in with the default client through this reversed-client-id redirect (as
 # jarvis-cmd-email's Gmail does), so sign-in does not need jarvisd's oauth.relay_url.
 _NATIVE_REDIRECT_URI = "com.googleusercontent.apps.683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec:/oauthredirect"
-_CALENDAR_TYPES = ["icloud", "google", "caldav"]  # iCloud, Google, other CalDAV server
+_MICROSOFT_NOT_CONNECTED = "Microsoft isn't connected: sign in to Microsoft under Accounts in the Jarvis app"
+_CALENDAR_TYPES = ["icloud", "google", "microsoft", "caldav"]  # iCloud, Google, Outlook / Microsoft 365, other CalDAV server
 
 
 class CalendarConfigurationError(RuntimeError):
@@ -418,6 +419,17 @@ class ReadCalendarCommand(IJarvisCommand):
                 ),
             )
 
+        if calendar_type == "microsoft":
+            from get_calendar_events_shared.microsoft_calendar_service import (
+                MicrosoftCalendarService,
+                microsoft_access_token,
+            )
+            token = microsoft_access_token()
+            if not token:
+                raise CalendarConfigurationError(_MICROSOFT_NOT_CONNECTED)
+            # Keyed on the token: a refreshed token builds a fresh service.
+            return self._get_or_create_service(("microsoft", token), lambda: MicrosoftCalendarService(token))
+
         if calendar_type in ("icloud", "caldav"):
             username = self._storage.get_secret("CALENDAR_USERNAME", scope="user")
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
@@ -483,6 +495,13 @@ class ReadCalendarCommand(IJarvisCommand):
                 "> **Advanced**: A default OAuth client ID is provided. "
                 "To use your own, set the **Client ID** field before authenticating.\n"
             )
+        if cal_type == "microsoft":
+            return (
+                "## Outlook / Microsoft 365\n\n"
+                "1. Set **Calendar Type** to `microsoft`\n"
+                "2. Sign in to Microsoft under **Accounts** in the Jarvis app (one sign-in for every Microsoft package)\n\n"
+                "Jarvis reads and adds events on your default Outlook calendar.\n"
+            )
         if cal_type == "caldav":
             return (
                 "## Other CalDAV calendar\n\n"
@@ -509,13 +528,15 @@ class ReadCalendarCommand(IJarvisCommand):
     def required_secrets(self) -> List[IJarvisSecret]:
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
-            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type == "google":
             secrets.append(
                 JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
             )
+        elif cal_type == "microsoft":
+            pass  # the shared Microsoft sign-in, no secrets of its own
         elif cal_type == "caldav":
             secrets.extend([
                 JarvisSecret("CALENDAR_URL", "CalDAV server URL", "user", "string", is_sensitive=False, friendly_name="Server URL"),
@@ -532,7 +553,7 @@ class ReadCalendarCommand(IJarvisCommand):
     @property
     def all_possible_secrets(self) -> List[IJarvisSecret]:
         return [
-            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
@@ -544,7 +565,12 @@ class ReadCalendarCommand(IJarvisCommand):
 
     @property
     def authentication(self) -> AuthenticationConfig | None:
-        if self._get_calendar_type() != "google":
+        cal_type = self._get_calendar_type()
+        if cal_type == "microsoft":
+            from get_calendar_events_shared.microsoft_calendar_service import SCOPES
+            # Shared sign-in: Jarvis owns the client; ReadWrite covers add_event too.
+            return AuthenticationConfig(type="oauth", provider="microsoft", scopes=SCOPES)
+        if cal_type != "google":
             return None
         client_id = self._get_client_id()
         return AuthenticationConfig(

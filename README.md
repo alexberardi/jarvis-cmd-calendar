@@ -1,6 +1,6 @@
 # jarvis-cmd-calendar
 
-Calendar integration for [Jarvis](https://github.com/alexberardi/jarvis-node-setup). Supports iCloud, any CalDAV server and Google Calendar.
+Calendar integration for [Jarvis](https://github.com/alexberardi/jarvis-node-setup). Supports iCloud, any CalDAV server, Google Calendar and Outlook / Microsoft 365.
 
 ## Install
 
@@ -30,6 +30,7 @@ python scripts/command_store.py install --url https://github.com/alexberardi/jar
 | iCloud | App-specific password | Set CALENDAR_USERNAME + CALENDAR_PASSWORD |
 | Other CalDAV (Nextcloud, Radicale, Fastmail…) | Username + password | Also set CALENDAR_URL to the server |
 | Google | OAuth2 | Authenticate via mobile app |
+| Outlook / Microsoft 365 | Shared Microsoft sign-in | Set CALENDAR_TYPE to `microsoft` and sign in to Microsoft under Accounts in the app (Jarvis desktop agent or jarvisd; reads and adds events on the default calendar) |
 
 ## Structure
 
