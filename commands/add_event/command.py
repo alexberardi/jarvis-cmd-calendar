@@ -230,7 +230,10 @@ class AddEventCommand(IJarvisCommand):
     def _get_calendar_type(self) -> str:
         try:
             value = self._storage.get_secret("CALENDAR_TYPE", scope="user")
-            return (value or "icloud").lower()
+            if value:
+                return value.lower()
+            from get_calendar_events_shared.microsoft_calendar_service import default_calendar_type
+            return default_calendar_type()
         except Exception:
             return "icloud"
 

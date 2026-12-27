@@ -11,6 +11,7 @@ from typing import List
 
 import httpx
 
+from get_calendar_events_shared import google_calendar_service as gsvc
 from get_calendar_events_shared.google_calendar_service import _node_local_tz, logger
 from get_calendar_events_shared.icloud_calendar_service import CalendarEvent
 
@@ -138,3 +139,9 @@ def _parse_graph_datetime(raw: str) -> datetime:
     aware = datetime.strptime(raw[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     local = _node_local_tz()
     return (aware.astimezone(local) if local is not None else aware).replace(tzinfo=None)
+
+
+def default_calendar_type() -> str:
+    """CALENDAR_TYPE when unset: the member's only shared sign-in, else icloud."""
+    signed_in = [p for p, token in (("google", gsvc.google_access_token), ("microsoft", microsoft_access_token)) if token()]
+    return signed_in[0] if len(signed_in) == 1 else "icloud"
