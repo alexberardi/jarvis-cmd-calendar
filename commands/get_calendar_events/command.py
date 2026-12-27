@@ -459,10 +459,13 @@ class ReadCalendarCommand(IJarvisCommand):
         return f"Your calendar is connected. I can see {listed}. "
 
     def _get_calendar_type(self) -> str:
-        """Read CALENDAR_TYPE from DB, defaulting to 'icloud'."""
+        """CALENDAR_TYPE from DB; unset means the only shared sign-in, else 'icloud'."""
         try:
             value = self._storage.get_secret("CALENDAR_TYPE", scope="user")
-            return (value or "icloud").lower()
+            if value:
+                return value.lower()
+            from get_calendar_events_shared.microsoft_calendar_service import default_calendar_type
+            return default_calendar_type()
         except Exception:
             return "icloud"
 
