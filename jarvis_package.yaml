@@ -5,6 +5,8 @@ version: "0.8.0"
 min_jarvis_version: "0.1.115"
 # Node v0.1.115 is the first release with floor enforcement AND secret
 # value_type "user" (needed for CALENDAR_AGENT_USER); SDK 0.3.4 likewise.
+# SDK 0.8.0 adds IJarvisCommand.listening_signal_types (add_event declares
+# ["appt.detected"] for the Signal Bus situation matcher).
 # SDK 0.37.0 adds sign_ins (which shared account a package uses).
 min_sdk_version: "0.37.0"
 license: Apache-2.0
