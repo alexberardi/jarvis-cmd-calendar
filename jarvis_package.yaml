@@ -1,7 +1,7 @@
 name: "get_calendar_events"
 display_name: "Calendar (iCloud, Google & Outlook)"
 description: "Read calendar events for today, tomorrow, this weekend, or any date range. Supports iCloud, any CalDAV server, Google Calendar and Outlook / Microsoft 365. Includes upcoming event alert agent."
-version: "0.6.0"
+version: "0.7.0"
 min_jarvis_version: "0.1.115"
 # Node v0.1.115 is the first release with floor enforcement AND secret
 # value_type "user" (needed for CALENDAR_AGENT_USER); SDK 0.3.4 likewise.
@@ -23,7 +23,7 @@ secrets:
   - key: CALENDAR_TYPE
     scope: user
     value_type: string
-    description: "Calendar provider: 'icloud' (default), 'google', 'microsoft' (Outlook / Microsoft 365, through the shared Microsoft sign-in) or 'caldav' (another CalDAV server)"
+    description: "Calendar provider: 'icloud' (default), 'google' (through the shared Google sign-in), 'microsoft' (Outlook / Microsoft 365, through the shared Microsoft sign-in) or 'caldav' (another CalDAV server)"
     is_sensitive: false
   - key: CALENDAR_DEFAULT_NAME
     scope: user
@@ -44,19 +44,14 @@ secrets:
     value_type: string
     description: "CalDAV server URL (Nextcloud, Radicale, Fastmail…), for Calendar Type 'caldav'"
     is_sensitive: false
-  - key: GOOGLE_CLIENT_ID
-    scope: integration
-    value_type: string
-    description: "Google OAuth client ID (optional — default provided)"
-    is_sensitive: false
   - key: GOOGLE_ACCESS_TOKEN
     scope: user
     value_type: string
-    description: "Google OAuth access token (auto-populated)"
+    description: "Legacy Google Calendar access token (auto-populated; read until the member signs in to Google under Accounts)"
   - key: GOOGLE_REFRESH_TOKEN
     scope: user
     value_type: string
-    description: "Google OAuth refresh token (auto-populated)"
+    description: "Legacy Google Calendar refresh token (auto-populated)"
   - key: CALENDAR_AGENT_USER
     scope: integration
     value_type: user

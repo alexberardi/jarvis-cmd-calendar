@@ -167,17 +167,18 @@ def test_find_configured_icloud_needs_both_creds(user_resolution):
     assert user_resolution.find_configured_user_ids() == [1]
 
 
-def test_find_configured_google_needs_access_token(user_resolution):
+def test_find_configured_counts_google_on_type_alone(user_resolution):
+    # Shared Google sign-in: the token is read per person at run time, so a member
+    # without a legacy GOOGLE_ACCESS_TOKEN still counts.
     _install_secret_service(
         rows=[_row("CALENDAR_TYPE", 3), _row("CALENDAR_TYPE", 4)],
         values={
             ("CALENDAR_TYPE", 3): "google",
             ("GOOGLE_ACCESS_TOKEN", 3): "tok",
             ("CALENDAR_TYPE", 4): "google",
-            # user 4 never finished OAuth — not usable
         },
     )
-    assert user_resolution.find_configured_user_ids() == [3]
+    assert user_resolution.find_configured_user_ids() == [3, 4]
 
 
 def test_find_configured_counts_other_caldav(user_resolution):

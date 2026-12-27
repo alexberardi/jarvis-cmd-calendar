@@ -1,4 +1,4 @@
-"""Easy setup: Google sign-in through the phone's native redirect, CALENDAR_TYPE as a pick-list
+"""Easy setup: CALENDAR_TYPE as a pick-list
 (icloud, google, caldav), and the first read after setup naming the calendars it found."""
 
 from types import SimpleNamespace
@@ -7,9 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from get_calendar_events_shared.icloud_calendar_service import ICloudCalendarService
-
-NATIVE = "com.googleusercontent.apps.683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec:/oauthredirect"
-
 
 def _cmd(cls, secrets):
     c = cls()
@@ -33,19 +30,6 @@ def add_cls():
 
 def _by_key(secrets):
     return {s.key: s for s in secrets}
-
-
-# --- native redirect ---------------------------------------------------------------------
-
-def test_google_auth_uses_the_native_redirect_with_the_default_client(read_cls):
-    auth = _cmd(read_cls, {"CALENDAR_TYPE": "google"}).authentication
-    assert auth.native_redirect_uri == NATIVE
-    assert auth.to_dict()["native_redirect_uri"] == NATIVE
-
-
-def test_custom_client_gets_no_native_redirect(read_cls):
-    auth = _cmd(read_cls, {"CALENDAR_TYPE": "google", "GOOGLE_CLIENT_ID": "mine.apps.googleusercontent.com"}).authentication
-    assert auth.native_redirect_uri is None
 
 
 # --- pick-list -----------------------------------------------------------------------------

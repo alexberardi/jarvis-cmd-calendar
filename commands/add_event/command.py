@@ -52,8 +52,6 @@ from get_calendar_events_shared.google_calendar_service import GoogleCalendarSer
 
 logger = JarvisLogger(service="jarvis-node")
 
-# Default OAuth client ID — same Google Cloud project as the read command.
-_DEFAULT_CLIENT_ID = "683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec.apps.googleusercontent.com"
 _CALENDAR_TYPES = ["icloud", "google", "microsoft", "caldav"]  # iCloud, Google, Outlook / Microsoft 365, other CalDAV server
 
 # How long an idempotency record is retained. Long enough to absorb any
@@ -210,12 +208,8 @@ class AddEventCommand(IJarvisCommand):
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
-        if cal_type == "google":
-            secrets.append(
-                JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
-            )
-        elif cal_type == "microsoft":
-            pass  # the shared Microsoft sign-in, no secrets of its own
+        if cal_type in ("google", "microsoft"):
+            pass  # the shared Google / Microsoft sign-in, no secrets of its own
         elif cal_type == "caldav":
             secrets.extend([
                 JarvisSecret("CALENDAR_URL", "CalDAV server URL", "user", "string", is_sensitive=False, friendly_name="Server URL"),
@@ -240,8 +234,6 @@ class AddEventCommand(IJarvisCommand):
         except Exception:
             return "icloud"
 
-    def _get_client_id(self) -> str:
-        return self._storage.get_secret("GOOGLE_CLIENT_ID", scope="integration") or _DEFAULT_CLIENT_ID
 
     def _resolve_speaker(self, request_info) -> int | None:
         """User scoping — request_info wins, then the SDK ContextVar."""
@@ -355,16 +347,15 @@ class AddEventCommand(IJarvisCommand):
         default_calendar = self._storage.get_secret("CALENDAR_DEFAULT_NAME", scope="user")
 
         if calendar_type == "google":
-            access_token = self._storage.get_secret("GOOGLE_ACCESS_TOKEN", scope="user")
-            refresh_token = self._storage.get_secret("GOOGLE_REFRESH_TOKEN", scope="user")
-            client_id = self._get_client_id()
-            if not access_token:
-                return False, "Google Calendar isn't connected yet — finish setup in the app."
+            from get_calendar_events_shared.google_calendar_service import (
+                GOOGLE_NOT_CONNECTED,
+                resolve_google_token,
+            )
+            token = resolve_google_token(self._storage)
+            if not token:
+                return False, GOOGLE_NOT_CONNECTED + "."
             service = GoogleCalendarService(
-                access_token=access_token,
-                refresh_token=refresh_token or "",
-                client_id=client_id or "",
-                calendar_id=default_calendar or "primary",
+                access_token=token, refresh_token="", client_id="", calendar_id=default_calendar or "primary",
             )
             return bool(service.create_event(event_data)), None
 

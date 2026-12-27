@@ -2,7 +2,9 @@
 
 Thin async-free wrapper around the Google Calendar v3 API.
 Same interface as ICloudCalendarService: list_events via read_events().
-On 401, flags re-auth so the mobile app prompts the user.
+The token comes from the household's shared Google sign-in (jarvisd), or from the
+legacy google_calendar sign-in (GOOGLE_ACCESS_TOKEN) until the member signs in again.
+On 401 it sets ``_authenticated = False`` (reported as a failed sign-in) and flags re-auth.
 """
 
 from datetime import datetime, timedelta
@@ -27,6 +29,26 @@ from get_calendar_events_shared.icloud_calendar_service import CalendarEvent
 logger = JarvisLogger(service="jarvis-node")
 
 BASE_URL = "https://www.googleapis.com/calendar/v3"
+# readonly for get_calendar_events, calendar.events for add_event.
+SCOPES = [
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
+]
+GOOGLE_NOT_CONNECTED = "Google isn't connected: sign in to Google under Accounts in the Jarvis app"
+
+
+def google_access_token() -> str | None:
+    """The asking person's Google token from the shared sign-in, or None."""
+    try:
+        from jarvis_command_sdk import get_access_token  # SDK 0.34.0+
+    except ImportError:
+        return None
+    return get_access_token("google")
+
+
+def resolve_google_token(storage) -> str | None:
+    """Shared sign-in first, then the legacy google_calendar token (until the member re-signs in)."""
+    return google_access_token() or storage.get_secret("GOOGLE_ACCESS_TOKEN", scope="user")
 
 
 def _node_local_tz():
@@ -54,6 +76,7 @@ class GoogleCalendarService:
         self.refresh_token = refresh_token
         self.client_id = client_id
         self.calendar_id = calendar_id
+        self._authenticated = True
 
     def read_events(self, date: datetime | None = None, look_ahead_days: int = 1) -> List[CalendarEvent]:
         """Fetch events from Google Calendar for a date range.
@@ -89,6 +112,7 @@ class GoogleCalendarService:
 
             if response.status_code == 401:
                 logger.warning("Google Calendar returned 401 — flagging re-auth")
+                self._authenticated = False
                 self._flag_reauth()
                 return []
 
@@ -151,6 +175,7 @@ class GoogleCalendarService:
 
             if response.status_code == 401:
                 logger.warning("Google Calendar returned 401 on create — flagging re-auth")
+                self._authenticated = False
                 self._flag_reauth()
                 return False
 
