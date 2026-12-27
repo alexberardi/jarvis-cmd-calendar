@@ -29,7 +29,7 @@ python scripts/command_store.py install --url https://github.com/alexberardi/jar
 |----------|------|-------|
 | iCloud | App-specific password | Set CALENDAR_USERNAME + CALENDAR_PASSWORD |
 | Other CalDAV (Nextcloud, Radicale, Fastmail…) | Username + password | Also set CALENDAR_URL to the server |
-| Google | OAuth2 | Authenticate via mobile app |
+| Google | Shared Google sign-in | Set CALENDAR_TYPE to `google` and sign in to Google under Accounts in the app (reads and adds events on the default calendar) |
 | Outlook / Microsoft 365 | Shared Microsoft sign-in | Set CALENDAR_TYPE to `microsoft` and sign in to Microsoft under Accounts in the app (Jarvis desktop agent or jarvisd; reads and adds events on the default calendar) |
 
 ## Structure

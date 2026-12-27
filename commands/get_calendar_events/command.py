@@ -129,12 +129,6 @@ from get_calendar_events_shared.availability import build_availability
 
 logger = JarvisLogger(service="jarvis-node")
 
-# Default OAuth client ID — same Google Cloud project as Gmail.
-# Users can override via GOOGLE_CLIENT_ID secret if they prefer their own.
-_DEFAULT_CLIENT_ID = "683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec.apps.googleusercontent.com"
-# The phone signs in with the default client through this reversed-client-id redirect (as
-# jarvis-cmd-email's Gmail does), so sign-in does not need jarvisd's oauth.relay_url.
-_NATIVE_REDIRECT_URI = "com.googleusercontent.apps.683175564329-24fi9h6hck48hfrbjhb24vf12680e5ec:/oauthredirect"
 _MICROSOFT_NOT_CONNECTED = "Microsoft isn't connected: sign in to Microsoft under Accounts in the Jarvis app"
 _CALENDAR_TYPES = ["icloud", "google", "microsoft", "caldav"]  # iCloud, Google, Outlook / Microsoft 365, other CalDAV server
 
@@ -402,21 +396,18 @@ class ReadCalendarCommand(IJarvisCommand):
         default_calendar = self._storage.get_secret("CALENDAR_DEFAULT_NAME", scope="user")
 
         if calendar_type == "google":
-            access_token = self._storage.get_secret("GOOGLE_ACCESS_TOKEN", scope="user")
-            refresh_token = self._storage.get_secret("GOOGLE_REFRESH_TOKEN", scope="user")
-            client_id = self._get_client_id()
-            if not access_token:
-                raise CalendarConfigurationError(
-                    "Google Calendar not authenticated. Complete OAuth setup first."
-                )
+            from get_calendar_events_shared.google_calendar_service import (
+                GOOGLE_NOT_CONNECTED,
+                resolve_google_token,
+            )
+            token = resolve_google_token(self._storage)
+            if not token:
+                raise CalendarConfigurationError(GOOGLE_NOT_CONNECTED)
+            calendar_id = default_calendar or "primary"
+            # Keyed on the token: a refreshed token builds a fresh service.
             return self._get_or_create_service(
-                ("google", access_token, refresh_token or "", client_id or "", default_calendar or "primary"),
-                lambda: GoogleCalendarService(
-                    access_token=access_token,
-                    refresh_token=refresh_token or "",
-                    client_id=client_id or "",
-                    calendar_id=default_calendar or "primary",
-                ),
+                ("google", token, calendar_id),
+                lambda: GoogleCalendarService(access_token=token, refresh_token="", client_id="", calendar_id=calendar_id),
             )
 
         if calendar_type == "microsoft":
@@ -475,8 +466,6 @@ class ReadCalendarCommand(IJarvisCommand):
         except Exception:
             return "icloud"
 
-    def _get_client_id(self) -> str:
-        return self._storage.get_secret("GOOGLE_CLIENT_ID", scope="integration") or _DEFAULT_CLIENT_ID
 
     @property
     def associated_service(self) -> str:
@@ -531,12 +520,8 @@ class ReadCalendarCommand(IJarvisCommand):
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
-        if cal_type == "google":
-            secrets.append(
-                JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
-            )
-        elif cal_type == "microsoft":
-            pass  # the shared Microsoft sign-in, no secrets of its own
+        if cal_type in ("google", "microsoft"):
+            pass  # the shared Google / Microsoft sign-in, no secrets of its own
         elif cal_type == "caldav":
             secrets.extend([
                 JarvisSecret("CALENDAR_URL", "CalDAV server URL", "user", "string", is_sensitive=False, friendly_name="Server URL"),
@@ -558,45 +543,22 @@ class ReadCalendarCommand(IJarvisCommand):
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
             JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
-            JarvisSecret("GOOGLE_CLIENT_ID", "Google OAuth client ID (optional — a default is provided)", "integration", "string", required=False, is_sensitive=False, friendly_name="Client ID (optional)"),
-            JarvisSecret("GOOGLE_ACCESS_TOKEN", "Google OAuth access token (auto-populated)", "user", "string", friendly_name="Access Token"),
-            JarvisSecret("GOOGLE_REFRESH_TOKEN", "Google OAuth refresh token (auto-populated)", "user", "string", friendly_name="Refresh Token"),
+            # Legacy google_calendar sign-in, read until the member signs in to Google under Accounts.
+            JarvisSecret("GOOGLE_ACCESS_TOKEN", "Legacy Google Calendar access token (auto-populated)", "user", "string", friendly_name="Access Token"),
+            JarvisSecret("GOOGLE_REFRESH_TOKEN", "Legacy Google Calendar refresh token (auto-populated)", "user", "string", friendly_name="Refresh Token"),
         ]
 
     @property
     def authentication(self) -> AuthenticationConfig | None:
         cal_type = self._get_calendar_type()
+        if cal_type == "google":
+            from get_calendar_events_shared.google_calendar_service import SCOPES
+            return AuthenticationConfig(type="oauth", provider="google", scopes=SCOPES)
         if cal_type == "microsoft":
             from get_calendar_events_shared.microsoft_calendar_service import SCOPES
             # Shared sign-in: Jarvis owns the client; ReadWrite covers add_event too.
             return AuthenticationConfig(type="oauth", provider="microsoft", scopes=SCOPES)
-        if cal_type != "google":
-            return None
-        client_id = self._get_client_id()
-        return AuthenticationConfig(
-            type="oauth",
-            provider="google_calendar",
-            friendly_name="Google Calendar",
-            client_id=client_id,
-            keys=["access_token", "refresh_token"],
-            authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-            exchange_url="https://oauth2.googleapis.com/token",
-            # readonly keeps get_calendar_events working; calendar.events is the
-            # write grant the add_event command needs. NOTE: users who
-            # authenticated before this scope was added must RE-CONSENT — an old
-            # read-only token will 401 on writes (GoogleCalendarService flags
-            # re-auth so the mobile app re-prompts).
-            scopes=[
-                "https://www.googleapis.com/auth/calendar.readonly",
-                "https://www.googleapis.com/auth/calendar.events",
-            ],
-            supports_pkce=True,
-            extra_authorize_params={"access_type": "offline", "prompt": "consent"},
-            requires_background_refresh=True,
-            refresh_token_secret_key="GOOGLE_REFRESH_TOKEN",
-            # The reversed-client-id scheme belongs to the default client only.
-            native_redirect_uri=_NATIVE_REDIRECT_URI if client_id == _DEFAULT_CLIENT_ID else None,
-        )
+        return None
 
     def store_auth_values(self, values: dict[str, str]) -> None:
         """Store Google OAuth tokens from the mobile OAuth callback.
