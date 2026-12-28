@@ -5,6 +5,7 @@ Same interface as ICloudCalendarService: list_events via read_events().
 The token comes from the household's shared Google sign-in (jarvisd), or from the
 legacy google_calendar sign-in (GOOGLE_ACCESS_TOKEN) until the member signs in again.
 A failed read raises CalendarReadError with the reason to tell the person (401 also flags re-auth).
+An unknown CALENDAR_DEFAULT_NAME reads the main calendar and sets fallback_note.
 """
 
 from datetime import datetime, timedelta
@@ -79,6 +80,7 @@ class GoogleCalendarService:
         self.refresh_token = refresh_token
         self.client_id = client_id
         self.calendar_id = calendar_id
+        self.fallback_note = ""
         self._authenticated = True
 
     def read_events(self, date: datetime | None = None, look_ahead_days: int = 1) -> List[CalendarEvent]:
@@ -139,8 +141,14 @@ class GoogleCalendarService:
             if wanted in ((item.get("summaryOverride") or "").casefold(), (item.get("summary") or "").casefold()):
                 self.calendar_id = item["id"]
                 return self.calendar_id
-        names = ", ".join(item.get("summaryOverride") or item.get("summary") or item["id"] for item in items) or "none found"
-        raise CalendarReadError(f"No Google calendar named '{self.calendar_id}'. Your calendars: {names}")
+        # No match (e.g. the owner's name, which Google shows for the primary but the API doesn't):
+        # use the main calendar rather than fail, and say so once (fallback_note).
+        primary = next((item["id"] for item in items if item.get("primary")), "primary")
+        self.fallback_note = (f"I couldn't find a Google calendar named '{self.calendar_id}', "
+                              f"so I used your main calendar ({primary}). ")
+        logger.warning("Google calendar name not found, using primary", calendar_name=self.calendar_id, used=primary)
+        self.calendar_id = primary
+        return self.calendar_id
 
     def create_event(self, event_data: dict) -> bool:
         """Create an event on Google Calendar via the v3 API.

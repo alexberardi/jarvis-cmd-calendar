@@ -458,6 +458,20 @@ class ReadCalendarCommand(IJarvisCommand):
         listed = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
         return f"Your calendar is connected. I can see {listed}. "
 
+    def _fallback_note(self, service: Any, user_id: Any) -> str:
+        """Once per user and missing name: say the main calendar was read instead (Google)."""
+        note = getattr(service, "fallback_note", "")
+        if not note:
+            return ""
+        key = f"calendar_fallback:{user_id}"
+        try:
+            if self._storage.get(key) == {"note": note}:
+                return ""
+            self._storage.save(key, {"note": note})
+        except Exception as exc:  # noqa: BLE001 — a storage hiccup must not fail the read
+            logger.warning(f"fallback note storage failed: {exc}")
+        return note
+
     def _get_calendar_type(self) -> str:
         """CALENDAR_TYPE from DB; unset means the only shared sign-in, else 'icloud'."""
         try:
@@ -521,7 +535,7 @@ class ReadCalendarCommand(IJarvisCommand):
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type in ("google", "microsoft"):
             pass  # the shared Google / Microsoft sign-in, no secrets of its own
@@ -542,7 +556,7 @@ class ReadCalendarCommand(IJarvisCommand):
     def all_possible_secrets(self) -> List[IJarvisSecret]:
         return [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Default calendar name to use", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
             JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
@@ -848,7 +862,7 @@ class ReadCalendarCommand(IJarvisCommand):
                 # Always pre-compose a spoken summary so the command-center
                 # voice fast-path speaks it directly (skipping the formatting
                 # LLM, which otherwise risks generic filler like "Task completed.").
-                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + _compose_calendar_message(formatted_events, date_display)
+                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + self._fallback_note(calendar_service, speaker_user_id) + _compose_calendar_message(formatted_events, date_display)
                 return CommandResponse.follow_up_response(context_data=ctx)
             else:
                 # No events found
@@ -866,7 +880,7 @@ class ReadCalendarCommand(IJarvisCommand):
                     "target_dates": dates_to_strings(target_dates),
                     "date_display": date_display,
                 }
-                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + f"You have nothing on your calendar for {date_display}."
+                ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + self._fallback_note(calendar_service, speaker_user_id) + f"You have nothing on your calendar for {date_display}."
                 return CommandResponse.follow_up_response(context_data=ctx)
 
         except Exception as e:
