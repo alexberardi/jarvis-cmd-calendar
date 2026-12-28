@@ -206,48 +206,55 @@ def parse_ical_datetime(datetime_str: str, timezone_info: str = None, target_tim
         return None
 
 
-def parse_date_array(date_array: list) -> list:
-    """
-    Parse an array of date strings or timestamps into datetime objects
+def _household_tz():
+    """The node's time zone (same lookup as the command's _node_local_tz); UTC off a node."""
+    try:
+        from utils.timezone_util import get_user_timezone as node_tz
+        return ZoneInfo(node_tz())
+    except Exception:  # noqa: BLE001 — not on a node / tz lookup failed
+        return ZoneInfo("UTC")
 
-    Args:
-        date_array: List of date strings in YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS format
+
+_DATE_WORDS = {"yesterday": -1, "today": 0, "tomorrow": 1}
+
+
+def parse_date_array(date_array: list, tz=None, now: Optional[datetime] = None) -> list:
+    """
+    Parse date keys into the local days they fall on (naive midnights).
+
+    Accepts YYYY-MM-DD, ISO datetimes (Z, +/-HH:MM offsets, fractional seconds)
+    and the words today/tomorrow/yesterday. A zoned time is converted to the
+    household's time zone (``tz``, default the node's) before taking the date,
+    so 2026-12-29T03:00:00Z is Dec 28 in New York. A time without a zone is
+    taken as local.
 
     Returns:
-        List of datetime objects, sorted chronologically
+        Sorted, de-duplicated list of naive datetimes at midnight
     """
-    target_dates = []
-
-    if date_array and isinstance(date_array, list):
-        for date_str in date_array:
-            try:
-                # Handle different timestamp formats
-                if 'T' in date_str and len(date_str) > 10:
-                    # Handle UTC timestamps with 'Z' suffix (YYYY-MM-DDTHH:MM:SSZ)
-                    if date_str.endswith('Z'):
-                        target_date = datetime.strptime(date_str[:-1], "%Y-%m-%dT%H:%M:%S")
-                        # Convert from UTC to local time (assuming Eastern Time for now)
-                        # TODO: Make timezone configurable
-                        target_date = target_date.replace(tzinfo=None)
-                    else:
-                        # Handle regular timestamps (YYYY-MM-DDTHH:MM:SS)
-                        target_date = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%S")
-                        target_date = target_date.replace(tzinfo=None)
-                else:
-                    # Parse as date string (YYYY-MM-DD)
-                    target_date = datetime.strptime(date_str, "%Y-%m-%d")
-
-                target_dates.append(target_date)
-            except ValueError:
-                raise ValueError(f"Invalid date format: {date_str}. Please use YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or YYYY-MM-DDTHH:MM:SSZ format.")
-    else:
+    if not (date_array and isinstance(date_array, list)):
         # Default to next 60 days for more useful calendar queries
         today = datetime.now()
-        target_dates = [today + timedelta(days=i) for i in range(60)]
+        return [today + timedelta(days=i) for i in range(60)]
 
-    # Sort dates chronologically
-    target_dates.sort()
-    return target_dates
+    tz = tz or _household_tz()
+    days = set()
+    for date_str in date_array:
+        try:
+            word = date_str.strip().lower()
+            if word in _DATE_WORDS:
+                local = (now or datetime.now(tz)).astimezone(tz) + timedelta(days=_DATE_WORDS[word])
+            else:
+                # replace("Z") keeps Python < 3.11 happy; 3.11 accepts Z itself
+                local = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                if local.tzinfo is not None:
+                    local = local.astimezone(tz)
+            days.add(datetime(local.year, local.month, local.day))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError(
+                f"Invalid date format: {date_str}. Please use YYYY-MM-DD, an ISO datetime "
+                f"(e.g. 2026-12-28T22:00:00-05:00 or 2026-12-29T03:00:00Z), today, tomorrow or yesterday."
+            )
+    return sorted(days)
 
 
 def format_date_display(target_dates: list) -> str:
