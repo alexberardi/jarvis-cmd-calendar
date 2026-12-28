@@ -9,6 +9,7 @@ import pytest
 import get_calendar_events_shared.google_calendar_service as gsvc
 import get_calendar_events_shared.microsoft_calendar_service as msvc
 from get_calendar_events_shared.microsoft_calendar_service import MicrosoftCalendarService
+from get_calendar_events_shared.icloud_calendar_service import CalendarReadError
 
 PAGE1 = {
     "value": [
@@ -71,7 +72,8 @@ def test_401_marks_the_sign_in_failed(graph):
     _, answers = graph
     answers.append((401, {}))
     svc = MicrosoftCalendarService("stale")
-    assert svc.read_events(datetime(2026, 12, 25), 1) == []
+    with pytest.raises(CalendarReadError, match="sign in to Microsoft again"):
+        svc.read_events(datetime(2026, 12, 25), 1)
     assert svc._authenticated is False
 
 

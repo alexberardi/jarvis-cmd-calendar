@@ -4,11 +4,12 @@ Thin async-free wrapper around the Google Calendar v3 API.
 Same interface as ICloudCalendarService: list_events via read_events().
 The token comes from the household's shared Google sign-in (jarvisd), or from the
 legacy google_calendar sign-in (GOOGLE_ACCESS_TOKEN) until the member signs in again.
-On 401 it sets ``_authenticated = False`` (reported as a failed sign-in) and flags re-auth.
+A failed read raises CalendarReadError with the reason to tell the person (401 also flags re-auth).
 """
 
 from datetime import datetime, timedelta
 from typing import List
+from urllib.parse import quote
 
 import httpx
 
@@ -24,7 +25,7 @@ except ImportError:
         def error(self, msg, **kw): self._log.error(msg)
         def debug(self, msg, **kw): self._log.debug(msg)
 
-from get_calendar_events_shared.icloud_calendar_service import CalendarEvent
+from get_calendar_events_shared.icloud_calendar_service import CalendarEvent, CalendarReadError
 
 logger = JarvisLogger(service="jarvis-node")
 
@@ -35,6 +36,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
 ]
 GOOGLE_NOT_CONNECTED = "Google isn't connected: sign in to Google under Accounts in the Jarvis app"
+GOOGLE_NEEDS_PERMISSION = "Calendar needs permission: sign in to Google again under Accounts in the Jarvis app"
+GOOGLE_UNREACHABLE = "Couldn't reach Google Calendar: try again in a bit"
 
 
 def google_access_token() -> str | None:
@@ -102,30 +105,42 @@ class GoogleCalendarService:
             "maxResults": "50",
         }
 
+        response = self._get(f"{BASE_URL}/calendars/{quote(self._resolved_calendar_id(), safe='@')}/events", params)
+        return self._parse_events(response.json().get("items", []))
+
+    def _get(self, url: str, params: dict) -> httpx.Response:
+        """GET from the API, or raise CalendarReadError with the reason to tell the person."""
         try:
-            response = httpx.get(
-                f"{BASE_URL}/calendars/{self.calendar_id}/events",
-                params=params,
-                headers={"Authorization": f"Bearer {self.access_token}"},
-                timeout=15.0,
-            )
-
-            if response.status_code == 401:
-                logger.warning("Google Calendar returned 401 — flagging re-auth")
-                self._authenticated = False
-                self._flag_reauth()
-                return []
-
-            response.raise_for_status()
-            data = response.json()
-            return self._parse_events(data.get("items", []))
-
-        except httpx.HTTPStatusError as e:
-            logger.error("Google Calendar API error", status_code=e.response.status_code, detail=str(e))
-            return []
+            response = httpx.get(url, params=params, headers={"Authorization": f"Bearer {self.access_token}"}, timeout=15.0)
         except Exception as e:
             logger.error("Google Calendar request failed", error=str(e))
-            return []
+            raise CalendarReadError(GOOGLE_UNREACHABLE) from e
+        if response.status_code in (401, 403):
+            # 403 is a token without the calendar scope: only a new sign-in fixes either.
+            logger.warning("Google Calendar refused the token", status_code=response.status_code)
+            self._authenticated = False
+            if response.status_code == 401:
+                self._flag_reauth()
+            raise CalendarReadError(GOOGLE_NEEDS_PERMISSION)
+        if response.is_error:
+            logger.error("Google Calendar API error", status_code=response.status_code)
+            raise CalendarReadError(GOOGLE_UNREACHABLE)
+        return response
+
+    def _resolved_calendar_id(self) -> str:
+        """CALENDAR_DEFAULT_NAME is the name Google Calendar shows: look its id up once.
+        "primary" and anything that already looks like an id (has an @) are used as they are."""
+        if self.calendar_id == "primary" or "@" in self.calendar_id:
+            return self.calendar_id
+        # shortcut: one page (250 calendars); page through nextPageToken if a household ever has more.
+        items = self._get(f"{BASE_URL}/users/me/calendarList", {"maxResults": "250"}).json().get("items", [])
+        wanted = self.calendar_id.strip().casefold()
+        for item in items:
+            if wanted in ((item.get("summaryOverride") or "").casefold(), (item.get("summary") or "").casefold()):
+                self.calendar_id = item["id"]
+                return self.calendar_id
+        names = ", ".join(item.get("summaryOverride") or item.get("summary") or item["id"] for item in items) or "none found"
+        raise CalendarReadError(f"No Google calendar named '{self.calendar_id}'. Your calendars: {names}")
 
     def create_event(self, event_data: dict) -> bool:
         """Create an event on Google Calendar via the v3 API.
@@ -165,9 +180,10 @@ class GoogleCalendarService:
         if event_data.get("description"):
             body["description"] = event_data["description"]
 
+        calendar_id = quote(self._resolved_calendar_id(), safe="@")  # CalendarReadError: the caller says why
         try:
             response = httpx.post(
-                f"{BASE_URL}/calendars/{self.calendar_id}/events",
+                f"{BASE_URL}/calendars/{calendar_id}/events",
                 json=body,
                 headers={"Authorization": f"Bearer {self.access_token}"},
                 timeout=15.0,

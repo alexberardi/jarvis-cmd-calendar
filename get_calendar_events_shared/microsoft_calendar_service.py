@@ -2,8 +2,8 @@
 
 Same interface as GoogleCalendarService (read_events, create_event). The token comes
 from the household's shared Microsoft sign-in (jarvisd), not from this package's secrets.
-On 401 it sets ``_authenticated = False``, which the commands already report as a
-failed sign-in.
+A failed read raises CalendarReadError with the reason to tell the person. It always uses
+the default Outlook calendar (CALENDAR_DEFAULT_NAME is not read here).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -13,10 +13,12 @@ import httpx
 
 from get_calendar_events_shared import google_calendar_service as gsvc
 from get_calendar_events_shared.google_calendar_service import _node_local_tz, logger
-from get_calendar_events_shared.icloud_calendar_service import CalendarEvent
+from get_calendar_events_shared.icloud_calendar_service import CalendarEvent, CalendarReadError
 
 BASE_URL = "https://graph.microsoft.com/v1.0"
 SCOPES = ["Calendars.ReadWrite"]
+MICROSOFT_NEEDS_PERMISSION = "Calendar needs permission: sign in to Microsoft again under Accounts in the Jarvis app"
+MICROSOFT_UNREACHABLE = "Couldn't reach Outlook Calendar: try again in a bit"
 
 
 def microsoft_access_token() -> str | None:
@@ -52,20 +54,22 @@ class MicrosoftCalendarService:
             "$select": "id,subject,start,end,isAllDay,location,bodyPreview",
         }
         items: list[dict] = []
-        try:
-            while url:
+        while url:
+            try:
                 response = httpx.get(url, params=params, headers=self._headers(), timeout=15.0)
-                if response.status_code == 401:
-                    logger.warning("Microsoft Graph returned 401: the Microsoft sign-in needs reconnecting")
-                    self._authenticated = False
-                    return []
-                response.raise_for_status()
-                data = response.json()
-                items.extend(data.get("value", []))
-                url, params = data.get("@odata.nextLink"), None  # nextLink carries the query
-        except Exception as e:
-            logger.error("Microsoft Graph calendar request failed", error=str(e))
-            return []
+            except Exception as e:
+                logger.error("Microsoft Graph calendar request failed", error=str(e))
+                raise CalendarReadError(MICROSOFT_UNREACHABLE) from e
+            if response.status_code in (401, 403):
+                logger.warning("Microsoft Graph refused the token", status_code=response.status_code)
+                self._authenticated = False
+                raise CalendarReadError(MICROSOFT_NEEDS_PERMISSION)
+            if response.is_error:
+                logger.error("Microsoft Graph calendar error", status_code=response.status_code)
+                raise CalendarReadError(MICROSOFT_UNREACHABLE)
+            data = response.json()
+            items.extend(data.get("value", []))
+            url, params = data.get("@odata.nextLink"), None  # nextLink carries the query
         return self._parse_events(items)
 
     def create_event(self, event_data: dict) -> bool:
