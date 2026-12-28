@@ -47,7 +47,7 @@ from jarvis_command_sdk import (
     get_current_user_id,
 )
 
-from get_calendar_events_shared.icloud_calendar_service import ICloudCalendarService
+from get_calendar_events_shared.icloud_calendar_service import CalendarReadError, ICloudCalendarService
 from get_calendar_events_shared.google_calendar_service import GoogleCalendarService
 
 logger = JarvisLogger(service="jarvis-node")
@@ -360,7 +360,10 @@ class AddEventCommand(IJarvisCommand):
             service = GoogleCalendarService(
                 access_token=token, refresh_token="", client_id="", calendar_id=default_calendar or "primary",
             )
-            return bool(service.create_event(event_data)), None
+            try:
+                return bool(service.create_event(event_data)), None
+            except CalendarReadError as e:  # the calendar name didn't resolve
+                return False, str(e)
 
         if calendar_type == "microsoft":
             from get_calendar_events_shared.microsoft_calendar_service import (

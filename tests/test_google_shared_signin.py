@@ -9,6 +9,7 @@ import pytest
 
 import get_calendar_events_shared.google_calendar_service as gsvc
 from get_calendar_events_shared.google_calendar_service import GoogleCalendarService
+from get_calendar_events_shared.icloud_calendar_service import CalendarReadError
 
 GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/calendar.readonly",
@@ -114,5 +115,6 @@ def test_401_marks_the_sign_in_failed(monkeypatch):
     monkeypatch.setattr(gsvc.httpx, "get", lambda url, **kw: httpx.Response(401, json={}, request=httpx.Request("GET", url)))
     svc = GoogleCalendarService("stale", "", "")
     assert svc._authenticated is True
-    assert svc.read_events(datetime(2026, 12, 25), 1) == []
+    with pytest.raises(CalendarReadError, match="sign in to Google again"):
+        svc.read_events(datetime(2026, 12, 25), 1)
     assert svc._authenticated is False

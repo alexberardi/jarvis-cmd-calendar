@@ -24,6 +24,8 @@ from get_calendar_events_shared.date_util import parse_ical_datetime
 
 logger = JarvisLogger(service="jarvis-node")
 
+_UNREACHABLE = "Couldn't reach your calendar server: try again in a bit"
+
 
 @dataclass
 class CalendarEvent:
@@ -36,6 +38,10 @@ class CalendarEvent:
     description: Optional[str] = None
     is_all_day: bool = False
     recurrence: Optional[str] = None
+
+
+class CalendarReadError(RuntimeError):
+    """A calendar read failed; the message is the plain reason to tell the person."""
 
 
 class ICloudCalendarService:
@@ -254,7 +260,7 @@ class ICloudCalendarService:
             List of CalendarEvent objects
         """
         if not self._authenticated and not self.authenticate():
-            return []
+            raise CalendarReadError("Calendar sign-in failed: check your calendar username and password")
 
         if date is None:
             date = datetime.now()
@@ -267,9 +273,8 @@ class ICloudCalendarService:
             # According to OneCal, we need to discover the actual calendar URL first
 
             # Use the discovered calendar home URL directly (it already contains /calendars/)
-            if not hasattr(self, 'calendar_home_url'):
-                logger.debug("No calendar_home_url found, returning empty list")
-                return []
+            if not getattr(self, 'calendar_home_url', None):
+                raise CalendarReadError(_UNREACHABLE)
 
             calendars_url = self.calendar_home_url
 
@@ -297,8 +302,8 @@ class ICloudCalendarService:
                     # Parse the calendar list to find the specific calendar we want
                     calendar_url = self._find_calendar_url(calendars_response.text, self.calendar_name)
                     if not calendar_url:
-                        logger.debug("Calendar not found in response, returning empty list", calendar_name=self.calendar_name)
-                        return []
+                        names = ", ".join(self._calendar_names(calendars_response.text)) or "none found"
+                        raise CalendarReadError(f"No calendar named '{self.calendar_name}'. Your calendars: {names}")
 
                     # Construct the full calendar URL
                     if calendar_url.startswith('/'):
@@ -341,16 +346,22 @@ class ICloudCalendarService:
                         return self._parse_calendar_response(response.text, date, end_date)
                     else:
                         logger.warning("Calendar query failed", status_code=response.status_code)
-                        return []
+                        raise CalendarReadError(_UNREACHABLE)
 
                 else:
-                    return []
+                    logger.warning("Calendar discovery failed", status_code=calendars_response.status_code)
+                    raise CalendarReadError(_UNREACHABLE)
 
+            except CalendarReadError:
+                raise
             except Exception as e:
-                return []
+                logger.error("Calendar request failed", error=str(e))
+                raise CalendarReadError(_UNREACHABLE) from e
 
+        except CalendarReadError:
+            raise
         except Exception as e:
-            return []
+            raise CalendarReadError(_UNREACHABLE) from e
 
     def _parse_calendar_response(self, response_text: str, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
         """
