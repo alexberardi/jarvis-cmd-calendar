@@ -1,5 +1,5 @@
 """A failed calendar read is a failure with a plain reason, never an empty day (#225),
-and CALENDAR_DEFAULT_NAME is a Google calendar's name, resolved to its id."""
+and CALENDAR_DEFAULT_NAME is a Google calendar's name, resolved to its id (the main calendar if none matches)."""
 
 from datetime import datetime
 from types import SimpleNamespace
@@ -178,11 +178,38 @@ def test_ids_are_used_as_they_are(http, configured):
     assert [url for _, url, _ in calls] == [f"{gsvc.BASE_URL}/calendars/{configured}/events"]
 
 
-def test_unknown_google_calendar_name_says_so(http):
-    _, routes = http
-    routes["/users/me/calendarList"] = (200, CAL_LIST)
-    with pytest.raises(CalendarReadError, match="No Google calendar named 'Work'.*alexander berardi"):
-        GoogleCalendarService("tok", "", "", calendar_id="Work").read_events(DAY, 1)
+def test_unknown_google_calendar_name_reads_the_main_calendar(http):
+    """#242: Google Calendar shows the primary under the owner's name; the API says the email."""
+    calls, routes = http
+    routes["/users/me/calendarList"] = (200, {"items": [CAL_LIST["items"][0]]})
+    routes["/events"] = (200, {"items": []})
+    svc = GoogleCalendarService("tok", "", "", calendar_id="Alexander Berardi")
+    assert svc.read_events(DAY, 1) == []
+    assert calls[-1][1] == f"{gsvc.BASE_URL}/calendars/me@gmail.com/events"
+    assert svc.fallback_note == ("I couldn't find a Google calendar named 'Alexander Berardi', "
+                                 "so I used your main calendar (me@gmail.com). ")
+
+
+def test_unknown_name_without_a_primary_in_the_list_reads_primary(http):
+    calls, routes = http
+    routes["/users/me/calendarList"] = (200, {"items": []})
+    routes["/events"] = (200, {"items": []})
+    GoogleCalendarService("tok", "", "", calendar_id="Work").read_events(DAY, 1)
+    assert calls[-1][1] == f"{gsvc.BASE_URL}/calendars/primary/events"
+
+
+def test_fallback_note_is_said_once_per_user():
+    from commands.get_calendar_events.command import ReadCalendarCommand
+    cmd = ReadCalendarCommand()
+    store = {}
+    cmd._storage = MagicMock()
+    cmd._storage.get.side_effect = store.get
+    cmd._storage.save.side_effect = store.__setitem__
+    svc = SimpleNamespace(fallback_note="I used your main calendar. ")
+    assert cmd._fallback_note(svc, 7) == "I used your main calendar. "
+    assert cmd._fallback_note(svc, 7) == ""
+    assert cmd._fallback_note(svc, 8) == "I used your main calendar. "
+    assert cmd._fallback_note(SimpleNamespace(fallback_note=""), 9) == ""
 
 
 def test_calendar_list_permission_error_asks_to_sign_in_again(http):
@@ -215,14 +242,26 @@ def test_add_event_writes_to_the_named_calendar(http, monkeypatch):
     assert calls[-1][:2] == ("POST", f"{gsvc.BASE_URL}/calendars/abc@group.calendar.google.com/events")
 
 
-def test_add_event_unknown_calendar_name_says_so(http, monkeypatch):
+def test_add_event_unknown_calendar_name_writes_to_the_main_calendar(http, monkeypatch):
     from commands.add_event.command import AddEventCommand
-    _, routes = http
+    calls, routes = http
     routes["/users/me/calendarList"] = (200, CAL_LIST)
+    routes["/events"] = (201, {"id": "new"})
     monkeypatch.setattr(gsvc, "google_access_token", lambda: "tok")
     cmd = AddEventCommand()
     cmd._storage = MagicMock()
     cmd._storage.get_secret.side_effect = lambda key, **kw: {
         "CALENDAR_TYPE": "google", "CALENDAR_DEFAULT_NAME": "Work"}.get(key)
-    ok, err = cmd._write_event({"summary": "x", "start_time": DAY})
-    assert not ok and "No Google calendar named 'Work'" in err
+    assert cmd._write_event({"summary": "x", "start_time": DAY}) == (True, None)
+    assert calls[-1][:2] == ("POST", f"{gsvc.BASE_URL}/calendars/me@gmail.com/events")
+
+
+def test_microsoft_read_ignores_the_calendar_name(http, monkeypatch):
+    """A 'Calendar' (or any) default name never reaches Microsoft: it reads the default calendar."""
+    from commands.get_calendar_events.command import ReadCalendarCommand
+    monkeypatch.setattr(msvc, "microsoft_access_token", lambda: "tok")
+    cmd = ReadCalendarCommand()
+    cmd._storage = MagicMock()
+    cmd._storage.get_secret.side_effect = lambda key, **kw: {
+        "CALENDAR_TYPE": "microsoft", "CALENDAR_DEFAULT_NAME": "Calendar"}.get(key)
+    assert isinstance(cmd._build_calendar_service(), MicrosoftCalendarService)
