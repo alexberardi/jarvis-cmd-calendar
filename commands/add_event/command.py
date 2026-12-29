@@ -91,6 +91,9 @@ OFFER_AFTER_CALLS = (
 )
 
 
+# Apple ID fields wait until iCloud is picked: a member on a Google or Microsoft sign-in never sees them.
+_ICLOUD_ONLY = {"CALENDAR_TYPE": ["icloud"]}
+
 class AddEventCommand(IJarvisCommand):
 
     def __init__(self) -> None:
@@ -218,8 +221,8 @@ class AddEventCommand(IJarvisCommand):
             ])
         else:
             secrets.extend([
-                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID"),
-                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password"),
+                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID", show_when=_ICLOUD_ONLY),
+                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password", show_when=_ICLOUD_ONLY),
             ])
         return secrets
 
@@ -379,7 +382,7 @@ class AddEventCommand(IJarvisCommand):
             username = self._storage.get_secret("CALENDAR_USERNAME", scope="user")
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
-                return False, "Your calendar username and password aren't set up yet."
+                return False, "Calendar isn't set up yet. Sign in to Google or Microsoft in Jarvis, or open the Calendar add-on, pick iCloud and enter your Apple ID."
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
             if calendar_type == "caldav" and not server_url:
                 return False, "Your CalDAV server URL isn't set up yet."

@@ -133,6 +133,10 @@ _MICROSOFT_NOT_CONNECTED = "Microsoft isn't connected: sign in to Microsoft unde
 _CALENDAR_TYPES = ["icloud", "google", "microsoft", "caldav"]  # iCloud, Google, Outlook / Microsoft 365, other CalDAV server
 
 
+# Apple ID fields wait until iCloud is picked: a member on a Google or Microsoft sign-in never sees them.
+_ICLOUD_ONLY = {"CALENDAR_TYPE": ["icloud"]}
+_NOT_SET_UP = "Calendar isn't set up yet. Sign in to Google or Microsoft in Jarvis, or open the Calendar add-on, pick iCloud and enter your Apple ID."
+
 class CalendarConfigurationError(RuntimeError):
     """Calendar isn't usable for this speaker (unauthenticated / misconfigured)."""
 
@@ -425,7 +429,7 @@ class ReadCalendarCommand(IJarvisCommand):
             username = self._storage.get_secret("CALENDAR_USERNAME", scope="user")
             password = self._storage.get_secret("CALENDAR_PASSWORD", scope="user")
             if not all([username, password]):
-                raise CalendarConfigurationError("Missing calendar username or password")
+                raise CalendarConfigurationError(_NOT_SET_UP)
             # Also honored under icloud: users set it there before the caldav type existed.
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
             if calendar_type == "caldav" and not server_url:
@@ -541,8 +545,8 @@ class ReadCalendarCommand(IJarvisCommand):
             ])
         else:
             secrets.extend([
-                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID"),
-                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password"),
+                JarvisSecret("CALENDAR_USERNAME", "Your Apple ID email", "user", "string", is_sensitive=False, friendly_name="Apple ID", show_when=_ICLOUD_ONLY),
+                JarvisSecret("CALENDAR_PASSWORD", "App-specific password from appleid.apple.com (xxxx-xxxx-xxxx-xxxx)", "user", "string", friendly_name="Password", show_when=_ICLOUD_ONLY),
             ])
         return secrets
 
