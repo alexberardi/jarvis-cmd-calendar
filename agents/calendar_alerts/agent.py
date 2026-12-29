@@ -110,6 +110,7 @@ class CalendarAlertAgent(IJarvisAgent):
                 "user",
                 "string",
                 required=False,
+                show_when={"CALENDAR_TYPE": ["icloud", "caldav"]},  # never on a Google/Microsoft page
             ),
             JarvisSecret(
                 "CALENDAR_AGENT_USER",
