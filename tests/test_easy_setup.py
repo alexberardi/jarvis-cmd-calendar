@@ -139,3 +139,4 @@ def test_setup_page_hides_apple_id_until_icloud_is_picked(read_cls):
         assert by_key[key].show_when == {"CALENDAR_TYPE": ["icloud"]}
         assert by_key[key].is_shown({"CALENDAR_TYPE": "icloud"})
         assert not by_key[key].is_shown({"CALENDAR_TYPE": ""})
+

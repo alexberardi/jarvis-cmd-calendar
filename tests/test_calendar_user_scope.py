@@ -533,3 +533,11 @@ def test_manifest_declares_identity_secret():
     assert len(entries) == 1
     assert entries[0]["scope"] == "integration"
     assert entries[0]["value_type"] == "user"
+
+
+def test_alerts_agent_username_waits_for_icloud_or_caldav():
+    # The add-on page lists every part's fields; the agent's username showed on a Google page (12-29).
+    cls = _load_agent().CalendarAlertAgent
+    agent = cls.__new__(cls)
+    by_key = {s.key: s for s in agent.required_secrets}
+    assert by_key["CALENDAR_USERNAME"].show_when == {"CALENDAR_TYPE": ["icloud", "caldav"]}
