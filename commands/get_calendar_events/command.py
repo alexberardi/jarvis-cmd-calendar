@@ -490,52 +490,46 @@ class ReadCalendarCommand(IJarvisCommand):
 
     @property
     def setup_guide(self) -> str | None:
-        cal_type = self._get_calendar_type()
-        if cal_type == "google":
-            return (
-                "## Google Calendar\n\n"
-                "1. Set **Calendar Type** to `google`\n"
-                "2. Tap **Authenticate with Google Calendar** below\n"
-                "3. Sign in with your Google account and grant calendar access\n\n"
-                "That's it — tokens are managed automatically.\n\n"
-                "> **Advanced**: A default OAuth client ID is provided. "
-                "To use your own, set the **Client ID** field before authenticating.\n"
-            )
-        if cal_type == "microsoft":
-            return (
-                "## Outlook / Microsoft 365\n\n"
-                "1. Set **Calendar Type** to `microsoft`\n"
-                "2. Sign in to Microsoft under **Accounts** in the Jarvis app (one sign-in for every Microsoft package)\n\n"
-                "Jarvis reads and adds events on your default Outlook calendar.\n"
-            )
-        if cal_type == "caldav":
-            return (
-                "## Other CalDAV calendar\n\n"
-                "For Nextcloud, Fastmail, Radicale and other CalDAV servers.\n\n"
-                "- **Server URL**: your server's CalDAV address (e.g. `https://cloud.example.com/remote.php/dav`)\n"
-                "- **Username** and **Password**: your account on that server "
-                "(an app password if the server offers them)\n"
-                "- **Default Calendar**: the calendar to use (e.g. `Home`); blank for the default\n\n"
-                "The first time you ask Jarvis about your calendar, it tells you it is connected "
-                "and names the calendars it found.\n"
-            )
-        return (
-            "## Apple iCloud Calendar\n\n"
-            "1. Open [Apple's App-Specific Passwords page](https://account.apple.com/account/manage/section/security), "
-            "sign in, and under **App-Specific Passwords** tap **+** (name it `Jarvis`).\n"
-            "2. Copy the password Apple shows you: it looks like `xxxx-xxxx-xxxx-xxxx`.\n"
-            "3. Paste it into **Password** below, and put your Apple ID email in **Apple ID**.\n\n"
-            "Don't use your normal Apple ID password: Apple only lets apps in with an app-specific one.\n\n"
-            "The first time you ask Jarvis about your calendar, it tells you it is connected "
-            "and names the calendars it found (put one in **Default Calendar** to read just that one).\n"
+        # Explicit CALENDAR_TYPE only: without a user (the computer's setup page) the
+        # sign-in fallback can't be read, and a wrong iCloud-only guide is worse than all three.
+        try:
+            cal_type = (self._storage.get_secret("CALENDAR_TYPE", scope="user") or "").lower()
+        except Exception:
+            cal_type = ""
+        google = (
+            "**Google Calendar or Outlook / Microsoft 365**: sign in to Google or Microsoft in Jarvis "
+            "(the Sign in part of this add-on's page, or Accounts). Nothing to type here: Calendar "
+            "uses that sign-in.\n\n"
         )
+        icloud = (
+            "**Apple iCloud**: open [Apple's App-Specific Passwords page](https://account.apple.com/account/manage/section/security), "
+            "sign in, and under **App-Specific Passwords** tap **+** (name it `Jarvis`). Put the password Apple shows you "
+            "(`xxxx-xxxx-xxxx-xxxx`) in **Password** and your Apple ID email in **Apple ID**. Your normal Apple ID "
+            "password won't work.\n\n"
+        )
+        caldav = (
+            "**Another CalDAV calendar** (Nextcloud, Fastmail, Radicale): set **Calendar Type** to `caldav` and fill in "
+            "**Server URL** (e.g. `https://cloud.example.com/remote.php/dav`), **Username** and **Password** "
+            "(an app password if the server offers them).\n\n"
+        )
+        tail = (
+            "Leave **Default Calendar** empty for your main calendar. The first time you ask Jarvis about your "
+            "calendar, it tells you it is connected and names the calendars it found.\n"
+        )
+        if cal_type in ("google", "microsoft"):
+            return google + tail
+        if cal_type == "icloud":
+            return icloud + tail
+        if cal_type == "caldav":
+            return caldav + tail
+        return google + icloud + caldav + tail
 
     @property
     def required_secrets(self) -> List[IJarvisSecret]:
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
-            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type in ("google", "microsoft"):
             pass  # the shared Google / Microsoft sign-in, no secrets of its own
@@ -555,8 +549,8 @@ class ReadCalendarCommand(IJarvisCommand):
     @property
     def all_possible_secrets(self) -> List[IJarvisSecret]:
         return [
-            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
             JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
