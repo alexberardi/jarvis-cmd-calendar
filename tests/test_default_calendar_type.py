@@ -49,3 +49,12 @@ def test_unset_type_with_google_builds_the_google_service_and_asks_no_password(s
     assert isinstance(cmd._build_calendar_service(), gsvc.GoogleCalendarService)
     assert not {"CALENDAR_USERNAME", "CALENDAR_PASSWORD"} & {s.key for s in cmd.required_secrets}
     assert cmd.authentication.provider == "google"
+
+
+@pytest.mark.parametrize("cls", [ReadCalendarCommand, AddEventCommand])
+def test_type_and_default_name_are_optional(signed_in, cls):
+    # Signed in to Google with nothing typed: execute must not refuse for a missing
+    # CALENDAR_TYPE or CALENDAR_DEFAULT_NAME (staging 12-29).
+    signed_in("google")
+    required = {s.key for s in _cmd(cls, {}).required_secrets if s.required}
+    assert not {"CALENDAR_TYPE", "CALENDAR_DEFAULT_NAME"} & required

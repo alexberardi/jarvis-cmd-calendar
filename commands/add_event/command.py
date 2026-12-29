@@ -205,8 +205,8 @@ class AddEventCommand(IJarvisCommand):
         # Reuse the read command's calendar credentials — no new secrets.
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
-            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
         ]
         if cal_type in ("google", "microsoft"):
             pass  # the shared Google / Microsoft sign-in, no secrets of its own

@@ -114,3 +114,10 @@ def test_first_read_names_the_calendars_once(read_cls):
     cmd._storage.get.side_effect = lambda key: saved if key == saved_key else None
     again = cmd.run(req, resolved_datetimes=["2026-12-22"]).context_data["message"]
     assert "connected" not in again
+
+
+def test_unset_type_guide_covers_google_icloud_and_caldav(read_cls):
+    # The computer's setup page has no user: it must not show an iCloud-only guide (12-29).
+    guide = _cmd(read_cls, {}).setup_guide
+    assert "Google" in guide and "iCloud" in guide and "CalDAV" in guide
+    assert "Authenticate with Google Calendar" not in guide
