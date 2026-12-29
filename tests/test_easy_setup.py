@@ -121,3 +121,11 @@ def test_unset_type_guide_covers_google_icloud_and_caldav(read_cls):
     guide = _cmd(read_cls, {}).setup_guide
     assert "Google" in guide and "iCloud" in guide and "CalDAV" in guide
     assert "Authenticate with Google Calendar" not in guide
+
+
+def test_credential_fields_wait_for_icloud_or_caldav(read_cls):
+    # A Google member sees no Apple ID or password field until they pick iCloud or CalDAV (12-29).
+    by_key = {s.key: s for s in read_cls().all_possible_secrets}
+    for key in ("CALENDAR_USERNAME", "CALENDAR_PASSWORD"):
+        assert by_key[key].show_when == {"CALENDAR_TYPE": ["icloud", "caldav"]}
+    assert by_key["CALENDAR_URL"].show_when == {"CALENDAR_TYPE": ["caldav"]}

@@ -551,9 +551,9 @@ class ReadCalendarCommand(IJarvisCommand):
         return [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
             JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
-            JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username"),
-            JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password"),
-            JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)"),
+            JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username", show_when={"CALENDAR_TYPE": ["icloud", "caldav"]}),
+            JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password", show_when={"CALENDAR_TYPE": ["icloud", "caldav"]}),
+            JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)", show_when={"CALENDAR_TYPE": ["caldav"]}),
             # Legacy google_calendar sign-in, read until the member signs in to Google under Accounts.
             JarvisSecret("GOOGLE_ACCESS_TOKEN", "Legacy Google Calendar access token (auto-populated)", "user", "string", friendly_name="Access Token"),
             JarvisSecret("GOOGLE_REFRESH_TOKEN", "Legacy Google Calendar refresh token (auto-populated)", "user", "string", friendly_name="Refresh Token"),
