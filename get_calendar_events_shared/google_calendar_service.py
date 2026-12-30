@@ -56,6 +56,18 @@ def resolve_google_token(storage) -> str | None:
     return google_access_token() or storage.get_secret("GOOGLE_ACCESS_TOKEN", scope="user")
 
 
+def _unique_by_start(events: List[CalendarEvent]) -> List[CalendarEvent]:
+    """Sorted by start; an event in two calendars (an invite on a shared calendar) once."""
+    seen: set = set()
+    out = []
+    for e in sorted(events, key=lambda e: e.start_time):
+        key = (e.id, e.start_time)
+        if key not in seen:
+            seen.add(key)
+            out.append(e)
+    return out
+
+
 def _node_local_tz():
     """The node's local timezone, or None off a node / when unresolvable."""
     try:
@@ -111,16 +123,19 @@ class GoogleCalendarService:
         # Every calendar shown in Google Calendar; CALENDAR_DEFAULT_NAME is only where new events go.
         # shortcut: one page (250 calendars); page through nextPageToken if a household ever has more.
         listed = self._get(f"{BASE_URL}/users/me/calendarList", {"maxResults": "250"}).json().get("items", [])
-        ids = [c["id"] for c in listed if c.get("selected") or c.get("primary")] or ["primary"]
-        items: list[dict] = []
-        for cal_id in ids:
+        main = next((c["id"] for c in listed if c.get("primary")), "primary")
+        others = [c["id"] for c in listed if c.get("selected") and not c.get("primary")
+                  and c.get("accessRole") != "freeBusyReader"]  # free/busy only: no event details
+        # The main calendar's errors are the read's; another calendar (a shared one you lost
+        # access to, a rate limit) is skipped without calling the sign-in bad.
+        items = self._get(f"{BASE_URL}/calendars/{quote(main, safe='@')}/events", params).json().get("items", [])
+        for cal_id in others:
             try:
                 items += self._get(f"{BASE_URL}/calendars/{quote(cal_id, safe='@')}/events", params).json().get("items", [])
             except CalendarReadError:
-                if not self._authenticated or len(ids) == 1:
-                    raise
+                self._authenticated = True
                 logger.warning("Skipping a Google calendar that failed to read", calendar_id=cal_id)
-        return sorted(self._parse_events(items), key=lambda e: e.start_time)
+        return _unique_by_start(self._parse_events(items))
 
     def _get(self, url: str, params: dict) -> httpx.Response:
         """GET from the API, or raise CalendarReadError with the reason to tell the person."""
@@ -253,6 +268,7 @@ class GoogleCalendarService:
                     location=item.get("location"),
                     description=item.get("description"),
                     is_all_day=is_all_day,
+                    is_free=item.get("transparency") == "transparent",
                 ))
             except Exception as e:
                 logger.debug("Skipping unparseable Google Calendar event", error=str(e))

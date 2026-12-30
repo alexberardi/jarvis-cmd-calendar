@@ -127,7 +127,7 @@ def build_availability(
     for event in events:
         start = getattr(event, "start_time", None)
         end = getattr(event, "end_time", None)
-        if not isinstance(start, datetime):
+        if not isinstance(start, datetime) or getattr(event, "is_free", False):
             continue
         if not isinstance(end, datetime) or end <= start:
             end = start + timedelta(hours=1)

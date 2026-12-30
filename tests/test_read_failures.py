@@ -202,13 +202,30 @@ def test_google_reads_every_shown_calendar_whatever_the_new_events_one(http):
     assert not any("hidden" in url for _, url, _ in calls)
 
 
-def test_google_one_broken_calendar_does_not_hide_the_rest(http):
+@pytest.mark.parametrize("status", [403, 404])
+def test_google_one_broken_calendar_does_not_hide_the_rest(http, status):
     _, routes = http
     routes["/users/me/calendarList"] = (200, {"items": [{"id": "me@gmail.com", "primary": True}, {"id": "gone@group", "selected": True}]})
-    routes["/calendars/gone@group/events"] = (404, {})
+    routes["/calendars/gone@group/events"] = (status, {})
     routes["/calendars/me@gmail.com/events"] = (200, {"items": [
         {"id": "1", "summary": "Lunch", "start": {"dateTime": "2026-12-28T12:00:00Z"}, "end": {"dateTime": "2026-12-28T13:00:00Z"}}]})
-    assert [e.summary for e in GoogleCalendarService("tok", "", "").read_events(DAY, 1)] == ["Lunch"]
+    svc = GoogleCalendarService("tok", "", "")
+    assert [e.summary for e in svc.read_events(DAY, 1)] == ["Lunch"] and svc._authenticated
+
+
+def test_google_holidays_show_but_never_make_time_busy(http):
+    from get_calendar_events_shared.availability import build_availability
+    _, routes = http
+    routes["/users/me/calendarList"] = (200, {"items": [
+        {"id": "me@gmail.com", "primary": True},
+        {"id": "en.usa#holiday@group.v.calendar.google.com", "selected": True, "accessRole": "reader"},
+        {"id": "boss@x.com", "selected": True, "accessRole": "freeBusyReader"}]})
+    routes["/calendars/me@gmail.com/events"] = (200, {"items": []})
+    routes["/calendars/en.usa%23holiday@group.v.calendar.google.com/events"] = (200, {"items": [
+        {"id": "h", "summary": "Holiday", "transparency": "transparent", "start": {"date": "2026-12-28"}, "end": {"date": "2026-12-29"}}]})
+    events = GoogleCalendarService("tok", "", "").read_events(DAY, 1)
+    assert [(e.summary, e.is_free) for e in events] == [("Holiday", True)]  # boss's free/busy calendar not read
+    assert build_availability(events, DAY, 1)["busy"] == []
 
 
 def test_fallback_note_is_said_once_per_user():

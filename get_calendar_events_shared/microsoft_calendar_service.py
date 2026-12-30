@@ -51,15 +51,21 @@ class MicrosoftCalendarService:
             "endDateTime": _window_edge(start + timedelta(days=look_ahead_days)),
             "$orderby": "start/dateTime",
             "$top": "50",
-            "$select": "id,subject,start,end,isAllDay,location,bodyPreview",
+            "$select": "id,subject,start,end,isAllDay,location,bodyPreview,showAs",
         }
         # Every calendar, not only the default one (new events still go to the default).
-        calendars = self._get_all(f"{BASE_URL}/me/calendars", {"$select": "id", "$top": "50"})
-        items: list[dict] = []
-        for cal in calendars or [{"id": None}]:
-            url = f"{BASE_URL}/me/calendars/{quote(cal['id'], safe='')}/calendarView" if cal["id"] else f"{BASE_URL}/me/calendarView"
-            items += self._get_all(url, window)
-        return sorted(self._parse_events(items), key=lambda e: e.start_time)
+        calendars = self._get_all(f"{BASE_URL}/me/calendars", {"$select": "id,isDefaultCalendar", "$top": "50"})
+        # The default calendar's errors are the read's; another one (shared, access lost) is skipped.
+        items = self._get_all(f"{BASE_URL}/me/calendarView", window)
+        for cal in calendars:
+            if cal.get("isDefaultCalendar"):
+                continue
+            try:
+                items += self._get_all(f"{BASE_URL}/me/calendars/{quote(cal['id'], safe='')}/calendarView", window)
+            except CalendarReadError:
+                self._authenticated = True
+                logger.warning("Skipping an Outlook calendar that failed to read")
+        return gsvc._unique_by_start(self._parse_events(items))
 
     def _get_all(self, url: str | None, params: dict | None) -> list[dict]:
         """GET every page, or raise CalendarReadError with the reason to tell the person."""
@@ -129,6 +135,7 @@ class MicrosoftCalendarService:
                 events.append(CalendarEvent(
                     id=item.get("id", ""),
                     summary=item.get("subject") or "No Title",
+                    is_free=item.get("showAs") == "free",
                     start_time=start_time,
                     end_time=end_time,
                     location=(item.get("location") or {}).get("displayName") or None,
