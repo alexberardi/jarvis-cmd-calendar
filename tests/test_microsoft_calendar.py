@@ -80,7 +80,7 @@ def test_reads_every_calendar(monkeypatch):
         "/me/calendars?": {"value": [{"id": "work", "isDefaultCalendar": True}, {"id": "family"}, {"id": "shared"},
                                      {"id": "slow"}, {"id": "bdays"}]},
         "/me/calendarView": {"value": [meeting]},
-        "/calendars/family/": {"value": [dict(meeting, id="copy-in-family")]},  # same meeting, another id
+        "/calendars/family/": {"value": [dict(meeting, id="copy-in-family", subject="Busy")]},  # same meeting, redacted
         "/calendars/shared/": 403,
         "/calendars/slow/": httpx.ReadTimeout("hung"),
         "/calendars/bdays/": {"value": [birthday]},

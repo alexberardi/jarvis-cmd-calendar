@@ -65,7 +65,7 @@ def read_others(fetch, ids: list) -> list:
     def one(cal_id):
         try:
             return fetch(cal_id)
-        except CalendarReadError:
+        except Exception:  # refused, hung, or not JSON (a proxy page): the other calendars still count
             logger.warning("Skipping a calendar that failed to read")
             return []
     if not ids:

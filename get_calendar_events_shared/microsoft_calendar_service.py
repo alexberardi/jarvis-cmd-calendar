@@ -62,7 +62,9 @@ class MicrosoftCalendarService:
             f"{BASE_URL}/me/calendars/{quote(cal_id, safe='')}/calendarView", window, gsvc.OTHER_TIMEOUT), others)
         self._authenticated = True  # the default calendar answered: a skipped one says nothing about the sign-in
         # Graph gives each calendar's copy of a meeting its own id; iCalUId is the meeting's.
-        unique = {(i.get("iCalUId") or i.get("id"), i.get("start", {}).get("dateTime")): i for i in items}
+        unique: dict = {}
+        for i in items:  # the first copy wins: the default calendar's, not a redacted shared one
+            unique.setdefault((i.get("iCalUId") or i.get("id"), i.get("start", {}).get("dateTime")), i)
         return gsvc._unique_by_start(self._parse_events(list(unique.values())))
 
     def _get_all(self, url: str | None, params: dict | None, timeout: float = 15.0) -> list[dict]:
