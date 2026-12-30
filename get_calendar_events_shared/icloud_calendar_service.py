@@ -280,11 +280,12 @@ class ICloudCalendarService:
 
             # Use PROPFIND to discover calendars as per OneCal article
             propfind_query = """<?xml version="1.0" encoding="utf-8" ?>
-<D:propfind xmlns:D="DAV:">
+<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
     <D:prop>
         <D:resourcetype/>
         <D:displayname/>
         <D:getctag/>
+        <C:supported-calendar-component-set/>
     </D:prop>
 </D:propfind>"""
 
@@ -412,7 +413,7 @@ class ICloudCalendarService:
         query = (
             '<?xml version="1.0" encoding="utf-8" ?>'
             '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-            '<d:prop><d:resourcetype/><d:displayname/></d:prop></d:propfind>'
+            '<d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/></d:prop></d:propfind>'
         )
         try:
             resp = self.session.request(
@@ -594,6 +595,12 @@ END:VCALENDAR"""
             rtype = re.search(r"<%sresourcetype\b[^>]*>(.*?)</%sresourcetype>" % (p, p), block, re.S | re.I)
             name = re.search(r"<%sdisplayname\b[^>]*>([^<]+)</" % p, block, re.I)
             href = re.search(r"<%shref\b[^>]*>([^<]+)</" % p, block, re.I)
+            # A collection that says which components it holds and leaves out events (iCloud's
+            # Reminders: VTODO only) has no events to read or add to.
+            comps = re.search(r"<%ssupported-calendar-component-set\b[^>]*>(.*?)</%ssupported-calendar-component-set>" % (p, p),
+                              block, re.S | re.I)
+            if comps and re.search(r"<%scomp\b" % p, comps.group(1), re.I) and not re.search(r'name="VEVENT"', comps.group(1), re.I):
+                continue
             if rtype and name and href and re.search(r"<%scalendar[\s/>]" % p, rtype.group(1), re.I):
                 found.append((html.unescape(name.group(1).strip()), href.group(1).strip()))
         return found

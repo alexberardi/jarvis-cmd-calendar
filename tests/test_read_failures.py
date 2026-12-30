@@ -272,7 +272,11 @@ TWO_CALS = ("<multistatus>"
             "<response><href>/cal/fam/</href><propstat><prop><displayname>Berardi Family</displayname>"
             "<resourcetype><collection/><C:calendar/></resourcetype></prop></propstat></response>"
             "<response><href>/cal/home/</href><propstat><prop><displayname>Home</displayname>"
-            "<resourcetype><collection/><C:calendar/></resourcetype></prop></propstat></response></multistatus>")
+            "<resourcetype><collection/><C:calendar/></resourcetype></prop></propstat></response>"
+            "<response><href>/cal/todo/</href><propstat><prop><displayname>Reminders</displayname>"
+            "<resourcetype><collection/><C:calendar/></resourcetype>"
+            '<C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>'
+            "</prop></propstat></response></multistatus>")
 
 
 def _ics(uid, hour):
