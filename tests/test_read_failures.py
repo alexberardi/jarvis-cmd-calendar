@@ -24,7 +24,8 @@ CAL_LIST = {"items": [
 @pytest.fixture
 def http(monkeypatch):
     """Fake httpx for both REST services: records GETs/POSTs, answers by URL substring."""
-    calls, routes = [], {}
+    # one calendar by default; tests that care set their own list
+    calls, routes = [], {"/users/me/calendarList": (200, {"items": []}), "/me/calendars": (200, {"value": []})}
 
     def fake(method):
         def handler(url, **kw):
@@ -153,49 +154,78 @@ def test_availability_is_a_failure_not_all_free(http):
 def test_google_calendar_name_resolves_to_its_id(http):
     calls, routes = http
     routes["/users/me/calendarList"] = (200, CAL_LIST)
-    routes["/events"] = (200, {"items": []})
     svc = GoogleCalendarService("tok", "", "", calendar_id="Alexander Berardi")
-    assert svc.read_events(DAY, 1) == []
-    svc.read_events(DAY, 1)
-    urls = [url for _, url, _ in calls]
-    assert urls.count(f"{gsvc.BASE_URL}/users/me/calendarList") == 1  # resolved once, then cached
-    assert urls[-1] == f"{gsvc.BASE_URL}/calendars/abc@group.calendar.google.com/events"
+    assert svc._resolved_calendar_id() == svc._resolved_calendar_id() == "abc@group.calendar.google.com"
+    assert len(calls) == 1  # resolved once, then cached
 
 
 def test_summary_override_matches_too(http):
-    calls, routes = http
+    _, routes = http
     routes["/users/me/calendarList"] = (200, {"items": [{"id": "x@group", "summary": "Fam", "summaryOverride": "Family"}]})
-    routes["/events"] = (200, {"items": []})
-    GoogleCalendarService("tok", "", "", calendar_id="family").read_events(DAY, 1)
-    assert calls[-1][1].endswith("/calendars/x@group/events")
+    assert GoogleCalendarService("tok", "", "", calendar_id="family")._resolved_calendar_id() == "x@group"
 
 
 @pytest.mark.parametrize("configured", ["primary", "me@gmail.com"])
 def test_ids_are_used_as_they_are(http, configured):
-    calls, routes = http
-    routes["/events"] = (200, {"items": []})
-    GoogleCalendarService("tok", "", "", calendar_id=configured).read_events(DAY, 1)
-    assert [url for _, url, _ in calls] == [f"{gsvc.BASE_URL}/calendars/{configured}/events"]
+    calls, _ = http
+    assert GoogleCalendarService("tok", "", "", calendar_id=configured)._resolved_calendar_id() == configured
+    assert calls == []
 
 
-def test_unknown_google_calendar_name_reads_the_main_calendar(http):
+def test_unknown_google_calendar_name_writes_to_the_main_calendar(http):
     """#242: Google Calendar shows the primary under the owner's name; the API says the email."""
-    calls, routes = http
+    _, routes = http
     routes["/users/me/calendarList"] = (200, {"items": [CAL_LIST["items"][0]]})
-    routes["/events"] = (200, {"items": []})
     svc = GoogleCalendarService("tok", "", "", calendar_id="Alexander Berardi")
-    assert svc.read_events(DAY, 1) == []
-    assert calls[-1][1] == f"{gsvc.BASE_URL}/calendars/me@gmail.com/events"
+    assert svc._resolved_calendar_id() == "me@gmail.com"
     assert svc.fallback_note == ("I couldn't find a Google calendar named 'Alexander Berardi', "
                                  "so I used your main calendar (me@gmail.com). ")
 
 
-def test_unknown_name_without_a_primary_in_the_list_reads_primary(http):
+def test_unknown_name_without_a_primary_in_the_list_uses_primary(http):
+    assert GoogleCalendarService("tok", "", "", calendar_id="Work")._resolved_calendar_id() == "primary"
+
+
+def test_google_reads_every_shown_calendar_whatever_the_new_events_one(http):
     calls, routes = http
-    routes["/users/me/calendarList"] = (200, {"items": []})
-    routes["/events"] = (200, {"items": []})
-    GoogleCalendarService("tok", "", "", calendar_id="Work").read_events(DAY, 1)
-    assert calls[-1][1] == f"{gsvc.BASE_URL}/calendars/primary/events"
+    routes["/users/me/calendarList"] = (200, {"items": [
+        {"id": "me@gmail.com", "primary": True, "selected": True},
+        {"id": "fam@group", "selected": True},
+        {"id": "hidden@group"},  # unticked in Google Calendar
+    ]})
+    routes["/calendars/me@gmail.com/events"] = (200, {"items": [
+        {"id": "2", "summary": "Lunch", "start": {"dateTime": "2026-12-28T12:00:00Z"}, "end": {"dateTime": "2026-12-28T13:00:00Z"}}]})
+    routes["/calendars/fam@group/events"] = (200, {"items": [
+        {"id": "1", "summary": "School run", "start": {"dateTime": "2026-12-28T08:00:00Z"}, "end": {"dateTime": "2026-12-28T08:30:00Z"}}]})
+    events = GoogleCalendarService("tok", "", "", calendar_id="Family").read_events(DAY, 1)
+    assert [e.summary for e in events] == ["School run", "Lunch"]
+    assert not any("hidden" in url for _, url, _ in calls)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_google_one_broken_calendar_does_not_hide_the_rest(http, status):
+    _, routes = http
+    routes["/users/me/calendarList"] = (200, {"items": [{"id": "me@gmail.com", "primary": True}, {"id": "gone@group", "selected": True}]})
+    routes["/calendars/gone@group/events"] = (status, {})
+    routes["/calendars/me@gmail.com/events"] = (200, {"items": [
+        {"id": "1", "summary": "Lunch", "start": {"dateTime": "2026-12-28T12:00:00Z"}, "end": {"dateTime": "2026-12-28T13:00:00Z"}}]})
+    svc = GoogleCalendarService("tok", "", "")
+    assert [e.summary for e in svc.read_events(DAY, 1)] == ["Lunch"] and svc._authenticated
+
+
+def test_google_holidays_show_but_never_make_time_busy(http):
+    from get_calendar_events_shared.availability import build_availability
+    _, routes = http
+    routes["/users/me/calendarList"] = (200, {"items": [
+        {"id": "me@gmail.com", "primary": True},
+        {"id": "en.usa#holiday@group.v.calendar.google.com", "selected": True, "accessRole": "reader"},
+        {"id": "boss@x.com", "selected": True, "accessRole": "freeBusyReader"}]})
+    routes["/calendars/me@gmail.com/events"] = (200, {"items": []})
+    routes["/calendars/en.usa%23holiday@group.v.calendar.google.com/events"] = (200, {"items": [
+        {"id": "h", "summary": "Holiday", "transparency": "transparent", "start": {"date": "2026-12-28"}, "end": {"date": "2026-12-29"}}]})
+    events = GoogleCalendarService("tok", "", "").read_events(DAY, 1)
+    assert [(e.summary, e.is_free) for e in events] == [("Holiday", True)]  # boss's free/busy calendar not read
+    assert build_availability(events, DAY, 1)["busy"] == []
 
 
 def test_fallback_note_is_said_once_per_user():
@@ -257,7 +287,7 @@ def test_add_event_unknown_calendar_name_writes_to_the_main_calendar(http, monke
 
 
 def test_microsoft_read_ignores_the_calendar_name(http, monkeypatch):
-    """A 'Calendar' (or any) default name never reaches Microsoft: it reads the default calendar."""
+    """A 'Calendar' (or any) default name never reaches Microsoft: it reads every calendar."""
     from commands.get_calendar_events.command import ReadCalendarCommand
     monkeypatch.setattr(msvc, "microsoft_access_token", lambda: "tok")
     cmd = ReadCalendarCommand()

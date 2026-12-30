@@ -38,6 +38,7 @@ class CalendarEvent:
     description: Optional[str] = None
     is_all_day: bool = False
     recurrence: Optional[str] = None
+    is_free: bool = False  # shown as free (holidays, birthdays): never makes time busy
 
 
 class CalendarReadError(RuntimeError):

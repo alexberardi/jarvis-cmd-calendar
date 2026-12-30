@@ -518,7 +518,7 @@ class ReadCalendarCommand(IJarvisCommand):
             "(an app password if the server offers them).\n\n"
         )
         tail = (
-            "Leave **Default Calendar** empty for your main calendar. The first time you ask Jarvis about your "
+            "Jarvis reads all your calendars. Leave **Calendar for new events** empty to add events to your main calendar. The first time you ask Jarvis about your "
             "calendar, it tells you it is connected and names the calendars it found.\n"
         )
         if cal_type in ("google", "microsoft"):
@@ -766,13 +766,7 @@ class ReadCalendarCommand(IJarvisCommand):
         logger.debug(f"Voice command received: '{voice_command}'")
 
         calendar_type = self._get_calendar_type()  # reported in context_data below
-        # The default calendar name is user-scoped and read locally in
-        # _build_calendar_service; re-read it here so this method's response
-        # builder ("calendar_name": default_calendar) can reference it. Without
-        # this it was a NameError that failed EVERY calendar read on a valid date.
-        default_calendar = self._storage.get_secret("CALENDAR_DEFAULT_NAME", scope="user")
-        if calendar_type in ("icloud", "caldav"):
-            default_calendar = "all calendars"  # reads cover every calendar; the setting is for new events
+        default_calendar = "all calendars"  # reads cover every calendar; the setting is for new events
 
         try:
             # Initialize appropriate calendar service. Shared with the

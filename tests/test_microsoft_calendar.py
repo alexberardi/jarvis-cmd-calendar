@@ -51,21 +51,37 @@ def graph(monkeypatch):
 
 def test_reads_every_page_and_maps_events(graph):
     calls, answers = graph
-    answers += [(200, PAGE1), (200, PAGE2)]
+    answers += [(200, {"value": [{"id": "def", "isDefaultCalendar": True}, {"id": "c/1="}]}),
+                (200, PAGE1), (200, PAGE2), (200, {"value": []})]
     events = MicrosoftCalendarService("tok").read_events(datetime(2026, 12, 25, 9), 1)
 
-    assert [e.summary for e in events] == ["Standup", "Holiday"]
-    standup, holiday = events
+    assert [e.summary for e in events] == ["Holiday", "Standup"]  # by start
+    holiday, standup = events
     assert (standup.start_time, standup.end_time) == (datetime(2026, 12, 25, 15), datetime(2026, 12, 25, 15, 30))
     assert standup.location == "Teams" and not standup.is_all_day
     assert holiday.is_all_day and holiday.start_time == datetime(2026, 12, 25) and holiday.location is None
 
-    (_, url1, kw1), (_, url2, kw2) = calls
-    assert url1 == "https://graph.microsoft.com/v1.0/me/calendarView"
+    (_, url0, _), (_, url1, kw1), (_, url2, kw2), (_, url3, _) = calls
+    assert url0 == "https://graph.microsoft.com/v1.0/me/calendars"
+    assert url1 == "https://graph.microsoft.com/v1.0/me/calendarView"  # the default calendar
+    assert url3 == "https://graph.microsoft.com/v1.0/me/calendars/c%2F1%3D/calendarView"
     assert kw1["params"]["startDateTime"] == "2026-12-25T00:00:00Z"
     assert kw1["params"]["endDateTime"] == "2026-12-26T00:00:00Z"
     assert kw1["headers"]["Authorization"] == "Bearer tok"
     assert url2 == PAGE1["@odata.nextLink"] and kw2["params"] is None
+
+
+def test_reads_every_calendar(graph):
+    calls, answers = graph
+    birthday = {"id": "bd", "subject": "Sam's birthday", "isAllDay": True, "showAs": "free",
+                "start": {"dateTime": "2026-12-25T00:00:00.0000000"}, "end": {"dateTime": "2026-12-26T00:00:00.0000000"}}
+    answers += [(200, {"value": [{"id": "work", "isDefaultCalendar": True}, {"id": "family"}, {"id": "shared"}, {"id": "bdays"}]}),
+                (200, {"value": PAGE1["value"]}), (200, {"value": PAGE1["value"]}),  # an invite in two calendars
+                (403, {}), (200, {"value": [birthday]})]
+    svc = MicrosoftCalendarService("tok")
+    events = svc.read_events(datetime(2026, 12, 25), 1)
+    assert [e.summary for e in events] == ["Sam's birthday", "Standup"]  # the shared one's 403 is skipped
+    assert events[0].is_free and not events[1].is_free and svc._authenticated
 
 
 def test_401_marks_the_sign_in_failed(graph):
