@@ -771,6 +771,8 @@ class ReadCalendarCommand(IJarvisCommand):
         # builder ("calendar_name": default_calendar) can reference it. Without
         # this it was a NameError that failed EVERY calendar read on a valid date.
         default_calendar = self._storage.get_secret("CALENDAR_DEFAULT_NAME", scope="user")
+        if calendar_type in ("icloud", "caldav"):
+            default_calendar = "all calendars"  # reads cover every calendar; the setting is for new events
 
         try:
             # Initialize appropriate calendar service. Shared with the
