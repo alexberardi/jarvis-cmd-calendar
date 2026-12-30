@@ -280,11 +280,12 @@ class ICloudCalendarService:
 
             # Use PROPFIND to discover calendars as per OneCal article
             propfind_query = """<?xml version="1.0" encoding="utf-8" ?>
-<D:propfind xmlns:D="DAV:">
+<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
     <D:prop>
         <D:resourcetype/>
         <D:displayname/>
         <D:getctag/>
+        <C:supported-calendar-component-set/>
     </D:prop>
 </D:propfind>"""
 
@@ -300,16 +301,15 @@ class ICloudCalendarService:
 
                 if calendars_response.status_code in [200, 207]:
                     # Parse the calendar list to find the specific calendar we want
-                    calendar_url = self._find_calendar_url(calendars_response.text, self.calendar_name)
-                    if not calendar_url:
-                        names = ", ".join(self._calendar_names(calendars_response.text)) or "none found"
-                        raise CalendarReadError(f"No calendar named '{self.calendar_name}'. Your calendars: {names}")
-
-                    # Construct the full calendar URL
-                    if calendar_url.startswith('/'):
-                        full_calendar_url = f"{self.base_url}{calendar_url}"
+                    if self.calendar_name:
+                        calendar_url = self._find_calendar_url(calendars_response.text, self.calendar_name)
+                        if not calendar_url:
+                            names = ", ".join(self._calendar_names(calendars_response.text)) or "none found"
+                            raise CalendarReadError(f"No calendar named '{self.calendar_name}'. Your calendars: {names}")
+                        hrefs = [calendar_url]
                     else:
-                        full_calendar_url = calendar_url
+                        # No calendar picked: read every calendar the account has.
+                        hrefs = [h for _, h in self._calendars(calendars_response.text)]
 
                     # Now try to query events using the calendar-query REPORT
                     # This follows the OneCal article's approach
@@ -339,14 +339,18 @@ class ICloudCalendarService:
                         'Depth': '1'
                     }
 
-                    response = self.session.request('REPORT', full_calendar_url, content=calendar_query, headers=headers)
-
-                    if response.status_code in [200, 207]:  # CalDAV returns 207 Multi-Status for successful queries
-                        logger.debug("Calendar query successful", status_code=response.status_code)
-                        return self._parse_calendar_response(response.text, date, end_date)
-                    else:
-                        logger.warning("Calendar query failed", status_code=response.status_code)
+                    events, answered = [], False
+                    for href in hrefs:
+                        url = f"{self.base_url}{href}" if href.startswith('/') else href
+                        response = self.session.request('REPORT', url, content=calendar_query, headers=headers)
+                        if response.status_code in [200, 207]:  # CalDAV returns 207 Multi-Status for successful queries
+                            answered = True
+                            events.extend(self._parse_calendar_response(response.text, date, end_date))
+                        else:
+                            logger.warning("Calendar query failed", status_code=response.status_code, href=href)
+                    if hrefs and not answered:
                         raise CalendarReadError(_UNREACHABLE)
+                    return sorted(events, key=lambda e: e.start_time)
 
                 else:
                     logger.warning("Calendar discovery failed", status_code=calendars_response.status_code)
@@ -409,7 +413,7 @@ class ICloudCalendarService:
         query = (
             '<?xml version="1.0" encoding="utf-8" ?>'
             '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-            '<d:prop><d:resourcetype/><d:displayname/></d:prop></d:propfind>'
+            '<d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/></d:prop></d:propfind>'
         )
         try:
             resp = self.session.request(
@@ -422,7 +426,12 @@ class ICloudCalendarService:
         if resp.status_code not in (200, 207):
             logger.warning("iCloud collection PROPFIND non-2xx", status=resp.status_code)
             return None
-        href = self._find_calendar_url(resp.text, self.calendar_name)
+        name = self.calendar_name
+        if not name:
+            # No calendar picked: new events go to Home, else the first calendar.
+            names = [n for n, _ in self._calendars(resp.text)]
+            name = next((n for n in names if n.lower() == "home"), names[0] if names else "")
+        href = self._find_calendar_url(resp.text, name) if name else None
         if not href:
             logger.warning("iCloud calendar not found by name", calendar_name=self.calendar_name)
             return None
@@ -573,16 +582,28 @@ END:VCALENDAR"""
 
     @staticmethod
     def _calendar_names(response_text: str) -> List[str]:
-        """Display names of the calendar collections in a Depth-1 PROPFIND answer (not the
-        home itself, nor iCloud's scheduling inbox/outbox)."""
+        """Display names of the calendar collections in a Depth-1 PROPFIND answer."""
+        return [n for n, _ in ICloudCalendarService._calendars(response_text)]
+
+    @staticmethod
+    def _calendars(response_text: str) -> List[tuple]:
+        """(display name, href) of the calendar collections in a Depth-1 PROPFIND answer (not
+        the home itself, nor iCloud's scheduling inbox/outbox)."""
         p = r"(?:[\w-]+:)?"
-        names = []
+        found = []
         for block in re.findall(r"<%sresponse\b[^>]*>(.*?)</%sresponse>" % (p, p), response_text or "", re.S | re.I):
             rtype = re.search(r"<%sresourcetype\b[^>]*>(.*?)</%sresourcetype>" % (p, p), block, re.S | re.I)
             name = re.search(r"<%sdisplayname\b[^>]*>([^<]+)</" % p, block, re.I)
-            if rtype and name and re.search(r"<%scalendar[\s/>]" % p, rtype.group(1), re.I):
-                names.append(html.unescape(name.group(1).strip()))
-        return names
+            href = re.search(r"<%shref\b[^>]*>([^<]+)</" % p, block, re.I)
+            # A collection that says which components it holds and leaves out events (iCloud's
+            # Reminders: VTODO only) has no events to read or add to.
+            comps = re.search(r"<%ssupported-calendar-component-set\b[^>]*>(.*?)</%ssupported-calendar-component-set>" % (p, p),
+                              block, re.S | re.I)
+            if comps and re.search(r"<%scomp\b" % p, comps.group(1), re.I) and not re.search(r'name="VEVENT"', comps.group(1), re.I):
+                continue
+            if rtype and name and href and re.search(r"<%scalendar[\s/>]" % p, rtype.group(1), re.I):
+                found.append((html.unescape(name.group(1).strip()), href.group(1).strip()))
+        return found
 
     def _parse_ical_content(self, ical_content: str, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
         """

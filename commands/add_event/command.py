@@ -386,7 +386,7 @@ class AddEventCommand(IJarvisCommand):
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
             if calendar_type == "caldav" and not server_url:
                 return False, "Your CalDAV server URL isn't set up yet."
-            service = ICloudCalendarService(username, password, default_calendar or "default", server_url)
+            service = ICloudCalendarService(username, password, default_calendar or "", server_url)
             return bool(service.add_event(event_data)), None
 
         return False, f"Unsupported calendar type: {calendar_type}"

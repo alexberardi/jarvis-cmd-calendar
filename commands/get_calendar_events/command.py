@@ -435,8 +435,8 @@ class ReadCalendarCommand(IJarvisCommand):
             if calendar_type == "caldav" and not server_url:
                 raise CalendarConfigurationError("Missing the CalDAV server URL")
             return self._get_or_create_service(
-                ("icloud", str(username), str(password), default_calendar or "default", str(server_url)),
-                lambda: ICloudCalendarService(username, password, default_calendar or "default", server_url),
+                ("icloud", str(username), str(password), default_calendar or "", str(server_url)),
+                lambda: ICloudCalendarService(username, password, default_calendar or "", server_url),
             )
 
         raise CalendarConfigurationError(f"Unsupported calendar type: {calendar_type}")
