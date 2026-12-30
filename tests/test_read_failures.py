@@ -287,19 +287,21 @@ def _ics(uid, hour):
 
 def test_no_calendar_picked_reads_every_calendar():
     svc = ICloudCalendarService("u", "p", "", "https://dav.example")
-    svc._authenticated, svc.calendar_home_url = True, "https://dav.example/cal/"
-    reports = {"/cal/fam/": _ics("school", 15), "/cal/home/": _ics("dentist", 9)}
+    # iCloud: signed in at caldav.icloud.com, the calendars live on the home's host (pNN-caldav)
+    svc._authenticated, svc.calendar_home_url = True, "https://p71.example/cal/"
+    reports = {"/cal/fam/": _ics("school", 15), "/cal/home/": _ics("dentist", 9),
+               "/cal/todo/": "<multistatus></multistatus>"}
     asked = []
 
     def request(method, url, **kw):
         if method == "PROPFIND":
             return httpx.Response(207, text=TWO_CALS)
         asked.append(url)
-        return httpx.Response(207, text=reports[url.removeprefix("https://dav.example")])
+        return httpx.Response(207, text=reports[url.removeprefix("https://p71.example")])
 
     svc.session = SimpleNamespace(request=request)
     events = svc.read_events(DAY, 1)
-    assert len(asked) == 2
+    assert sorted(asked) == ["https://p71.example/cal/fam/", "https://p71.example/cal/home/", "https://p71.example/cal/todo/"]
     assert [e.summary for e in events] == ["dentist", "school"]
 
 

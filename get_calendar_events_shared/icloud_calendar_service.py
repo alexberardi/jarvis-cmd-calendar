@@ -280,12 +280,11 @@ class ICloudCalendarService:
 
             # Use PROPFIND to discover calendars as per OneCal article
             propfind_query = """<?xml version="1.0" encoding="utf-8" ?>
-<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<D:propfind xmlns:D="DAV:">
     <D:prop>
         <D:resourcetype/>
         <D:displayname/>
         <D:getctag/>
-        <C:supported-calendar-component-set/>
     </D:prop>
 </D:propfind>"""
 
@@ -341,7 +340,7 @@ class ICloudCalendarService:
 
                     events, answered = [], False
                     for href in hrefs:
-                        url = f"{self.base_url}{href}" if href.startswith('/') else href
+                        url = urljoin(self.calendar_home_url, href)  # the home's host (iCloud: pNN-caldav)
                         response = self.session.request('REPORT', url, content=calendar_query, headers=headers)
                         if response.status_code in [200, 207]:  # CalDAV returns 207 Multi-Status for successful queries
                             answered = True
@@ -350,6 +349,7 @@ class ICloudCalendarService:
                             logger.warning("Calendar query failed", status_code=response.status_code, href=href)
                     if hrefs and not answered:
                         raise CalendarReadError(_UNREACHABLE)
+                    logger.info(f"Read {len(hrefs)} calendar(s): {len(events)} event(s)")
                     return sorted(events, key=lambda e: e.start_time)
 
                 else:
@@ -413,7 +413,7 @@ class ICloudCalendarService:
         query = (
             '<?xml version="1.0" encoding="utf-8" ?>'
             '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-            '<d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/></d:prop></d:propfind>'
+            '<d:prop><d:resourcetype/><d:displayname/></d:prop></d:propfind>'
         )
         try:
             resp = self.session.request(
@@ -595,12 +595,6 @@ END:VCALENDAR"""
             rtype = re.search(r"<%sresourcetype\b[^>]*>(.*?)</%sresourcetype>" % (p, p), block, re.S | re.I)
             name = re.search(r"<%sdisplayname\b[^>]*>([^<]+)</" % p, block, re.I)
             href = re.search(r"<%shref\b[^>]*>([^<]+)</" % p, block, re.I)
-            # A collection that says which components it holds and leaves out events (iCloud's
-            # Reminders: VTODO only) has no events to read or add to.
-            comps = re.search(r"<%ssupported-calendar-component-set\b[^>]*>(.*?)</%ssupported-calendar-component-set>" % (p, p),
-                              block, re.S | re.I)
-            if comps and re.search(r"<%scomp\b" % p, comps.group(1), re.I) and not re.search(r'name="VEVENT"', comps.group(1), re.I):
-                continue
             if rtype and name and href and re.search(r"<%scalendar[\s/>]" % p, rtype.group(1), re.I):
                 found.append((html.unescape(name.group(1).strip()), href.group(1).strip()))
         return found
