@@ -310,3 +310,19 @@ def test_no_calendar_picked_adds_to_home():
     svc.calendar_home_url = "https://dav.example/cal/"
     svc.session = SimpleNamespace(request=lambda method, url, **kw: httpx.Response(207, text=TWO_CALS))
     assert svc._resolve_collection_url() == "https://dav.example/cal/home/"
+
+
+def test_picked_calendar_is_read_on_the_homes_host():
+    svc = ICloudCalendarService("u", "p", "Berardi Family", "https://dav.example")
+    svc._authenticated, svc.calendar_home_url = True, "https://p71.example/cal/"
+    asked = []
+
+    def request(method, url, **kw):
+        if method == "PROPFIND":
+            return httpx.Response(207, text=TWO_CALS)
+        asked.append(url)
+        return httpx.Response(207, text=_ics("school", 15))
+
+    svc.session = SimpleNamespace(request=request)
+    assert [e.summary for e in svc.read_events(DAY, 1)] == ["school"]
+    assert asked == ["https://p71.example/cal/fam/"]
