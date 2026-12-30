@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List
 
 import httpx
+from urllib.parse import quote
 
 from get_calendar_events_shared import google_calendar_service as gsvc
 from get_calendar_events_shared.google_calendar_service import _node_local_tz, logger
@@ -45,14 +46,23 @@ class MicrosoftCalendarService:
         if date is None:
             date = datetime.now()
         start = date.replace(hour=0, minute=0, second=0, microsecond=0)
-        url: str | None = f"{BASE_URL}/me/calendarView"
-        params: dict | None = {
+        window = {
             "startDateTime": _window_edge(start),
             "endDateTime": _window_edge(start + timedelta(days=look_ahead_days)),
             "$orderby": "start/dateTime",
             "$top": "50",
             "$select": "id,subject,start,end,isAllDay,location,bodyPreview",
         }
+        # Every calendar, not only the default one (new events still go to the default).
+        calendars = self._get_all(f"{BASE_URL}/me/calendars", {"$select": "id", "$top": "50"})
+        items: list[dict] = []
+        for cal in calendars or [{"id": None}]:
+            url = f"{BASE_URL}/me/calendars/{quote(cal['id'], safe='')}/calendarView" if cal["id"] else f"{BASE_URL}/me/calendarView"
+            items += self._get_all(url, window)
+        return sorted(self._parse_events(items), key=lambda e: e.start_time)
+
+    def _get_all(self, url: str | None, params: dict | None) -> list[dict]:
+        """GET every page, or raise CalendarReadError with the reason to tell the person."""
         items: list[dict] = []
         while url:
             try:
@@ -70,7 +80,7 @@ class MicrosoftCalendarService:
             data = response.json()
             items.extend(data.get("value", []))
             url, params = data.get("@odata.nextLink"), None  # nextLink carries the query
-        return self._parse_events(items)
+        return items
 
     def create_event(self, event_data: dict) -> bool:
         """Same event_data keys as GoogleCalendarService.create_event. True on 201."""

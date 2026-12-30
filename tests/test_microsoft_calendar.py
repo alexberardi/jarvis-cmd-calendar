@@ -51,21 +51,30 @@ def graph(monkeypatch):
 
 def test_reads_every_page_and_maps_events(graph):
     calls, answers = graph
-    answers += [(200, PAGE1), (200, PAGE2)]
+    answers += [(200, {"value": [{"id": "c/1="}]}), (200, PAGE1), (200, PAGE2)]
     events = MicrosoftCalendarService("tok").read_events(datetime(2026, 12, 25, 9), 1)
 
-    assert [e.summary for e in events] == ["Standup", "Holiday"]
-    standup, holiday = events
+    assert [e.summary for e in events] == ["Holiday", "Standup"]  # by start
+    holiday, standup = events
     assert (standup.start_time, standup.end_time) == (datetime(2026, 12, 25, 15), datetime(2026, 12, 25, 15, 30))
     assert standup.location == "Teams" and not standup.is_all_day
     assert holiday.is_all_day and holiday.start_time == datetime(2026, 12, 25) and holiday.location is None
 
-    (_, url1, kw1), (_, url2, kw2) = calls
-    assert url1 == "https://graph.microsoft.com/v1.0/me/calendarView"
+    (_, url0, _), (_, url1, kw1), (_, url2, kw2) = calls
+    assert url0 == "https://graph.microsoft.com/v1.0/me/calendars"
+    assert url1 == "https://graph.microsoft.com/v1.0/me/calendars/c%2F1%3D/calendarView"
     assert kw1["params"]["startDateTime"] == "2026-12-25T00:00:00Z"
     assert kw1["params"]["endDateTime"] == "2026-12-26T00:00:00Z"
     assert kw1["headers"]["Authorization"] == "Bearer tok"
     assert url2 == PAGE1["@odata.nextLink"] and kw2["params"] is None
+
+
+def test_reads_every_calendar(graph):
+    calls, answers = graph
+    answers += [(200, {"value": [{"id": "work"}, {"id": "family"}]}), (200, PAGE2), (200, {"value": PAGE1["value"]})]
+    events = MicrosoftCalendarService("tok").read_events(datetime(2026, 12, 25), 1)
+    assert [e.summary for e in events] == ["Holiday", "Standup"]
+    assert [url.rsplit("/", 2)[-2] for _, url, _ in calls[1:]] == ["work", "family"]
 
 
 def test_401_marks_the_sign_in_failed(graph):

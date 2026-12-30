@@ -5,7 +5,8 @@ Same interface as ICloudCalendarService: list_events via read_events().
 The token comes from the household's shared Google sign-in (jarvisd), or from the
 legacy google_calendar sign-in (GOOGLE_ACCESS_TOKEN) until the member signs in again.
 A failed read raises CalendarReadError with the reason to tell the person (401 also flags re-auth).
-An unknown CALENDAR_DEFAULT_NAME reads the main calendar and sets fallback_note.
+Reads cover every calendar shown in Google Calendar. An unknown CALENDAR_DEFAULT_NAME writes to
+the main calendar and sets fallback_note.
 """
 
 from datetime import datetime, timedelta
@@ -107,8 +108,19 @@ class GoogleCalendarService:
             "maxResults": "50",
         }
 
-        response = self._get(f"{BASE_URL}/calendars/{quote(self._resolved_calendar_id(), safe='@')}/events", params)
-        return self._parse_events(response.json().get("items", []))
+        # Every calendar shown in Google Calendar; CALENDAR_DEFAULT_NAME is only where new events go.
+        # shortcut: one page (250 calendars); page through nextPageToken if a household ever has more.
+        listed = self._get(f"{BASE_URL}/users/me/calendarList", {"maxResults": "250"}).json().get("items", [])
+        ids = [c["id"] for c in listed if c.get("selected") or c.get("primary")] or ["primary"]
+        items: list[dict] = []
+        for cal_id in ids:
+            try:
+                items += self._get(f"{BASE_URL}/calendars/{quote(cal_id, safe='@')}/events", params).json().get("items", [])
+            except CalendarReadError:
+                if not self._authenticated or len(ids) == 1:
+                    raise
+                logger.warning("Skipping a Google calendar that failed to read", calendar_id=cal_id)
+        return sorted(self._parse_events(items), key=lambda e: e.start_time)
 
     def _get(self, url: str, params: dict) -> httpx.Response:
         """GET from the API, or raise CalendarReadError with the reason to tell the person."""

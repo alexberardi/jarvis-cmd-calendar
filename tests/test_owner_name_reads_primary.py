@@ -9,8 +9,6 @@ REAL = {"items": [{"id": "me@gmail.com", "summary": "me@gmail.com", "primary": T
                   {"id": "en.usa#holiday@group.v.calendar.google.com", "summary": "Holidays in United States"}]}
 
 def test_owner_name_reads_primary(http):
-    calls, routes = http
+    _, routes = http
     routes["/users/me/calendarList"] = (200, REAL)
-    routes["/events"] = (200, {"items": []})
-    GoogleCalendarService("tok", "", "", calendar_id="Alexander Berardi").read_events(DAY, 1)
-    assert calls[-1][1] == f"{gsvc.BASE_URL}/calendars/me@gmail.com/events"
+    assert GoogleCalendarService("tok", "", "", calendar_id="Alexander Berardi")._resolved_calendar_id() == "me@gmail.com"
