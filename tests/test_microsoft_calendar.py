@@ -71,17 +71,38 @@ def test_reads_every_page_and_maps_events(graph):
     assert url2 == PAGE1["@odata.nextLink"] and kw2["params"] is None
 
 
-def test_reads_every_calendar(graph):
-    calls, answers = graph
+def test_reads_every_calendar(monkeypatch):
+    """Answers by URL: the other calendars are read in parallel."""
     birthday = {"id": "bd", "subject": "Sam's birthday", "isAllDay": True, "showAs": "free",
                 "start": {"dateTime": "2026-12-25T00:00:00.0000000"}, "end": {"dateTime": "2026-12-26T00:00:00.0000000"}}
-    answers += [(200, {"value": [{"id": "work", "isDefaultCalendar": True}, {"id": "family"}, {"id": "shared"}, {"id": "bdays"}]}),
-                (200, {"value": PAGE1["value"]}), (200, {"value": PAGE1["value"]}),  # an invite in two calendars
-                (403, {}), (200, {"value": [birthday]})]
+    meeting = dict(PAGE1["value"][0], iCalUId="m1")
+    routes = {
+        "/me/calendars?": {"value": [{"id": "work", "isDefaultCalendar": True}, {"id": "family"}, {"id": "shared"},
+                                     {"id": "slow"}, {"id": "bdays"}]},
+        "/me/calendarView": {"value": [meeting]},
+        "/calendars/family/": {"value": [dict(meeting, id="copy-in-family", subject="Busy")]},  # same meeting, redacted
+        "/calendars/shared/": 403,
+        "/calendars/slow/": httpx.ReadTimeout("hung"),
+        "/calendars/bdays/": {"value": [birthday]},
+    }
+    timeouts = {}
+
+    def get(url, params=None, headers=None, timeout=None):
+        key = url + ("?" if url.endswith("/me/calendars") else "")
+        answer = next(v for k, v in routes.items() if k in key)
+        timeouts[url.rsplit("/", 2)[-2]] = timeout
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = (answer, {}) if isinstance(answer, int) else (200, answer)
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(msvc.httpx, "get", get)
+    monkeypatch.setattr(msvc, "_node_local_tz", lambda: None)
     svc = MicrosoftCalendarService("tok")
     events = svc.read_events(datetime(2026, 12, 25), 1)
-    assert [e.summary for e in events] == ["Sam's birthday", "Standup"]  # the shared one's 403 is skipped
+    assert [e.summary for e in events] == ["Sam's birthday", "Standup"]  # 403 + hang skipped, meeting once
     assert events[0].is_free and not events[1].is_free and svc._authenticated
+    assert timeouts["slow"] == gsvc.OTHER_TIMEOUT < timeouts["me"]
 
 
 def test_401_marks_the_sign_in_failed(graph):
