@@ -434,9 +434,10 @@ class ReadCalendarCommand(IJarvisCommand):
             server_url = self._storage.get_secret("CALENDAR_URL", scope="user") or ""
             if calendar_type == "caldav" and not server_url:
                 raise CalendarConfigurationError("Missing the CalDAV server URL")
+            # Reads cover every calendar; the default calendar is only where new events go (add_event).
             return self._get_or_create_service(
-                ("icloud", str(username), str(password), default_calendar or "", str(server_url)),
-                lambda: ICloudCalendarService(username, password, default_calendar or "", server_url),
+                ("icloud", str(username), str(password), "", str(server_url)),
+                lambda: ICloudCalendarService(username, password, "", server_url),
             )
 
         raise CalendarConfigurationError(f"Unsupported calendar type: {calendar_type}")
@@ -533,7 +534,7 @@ class ReadCalendarCommand(IJarvisCommand):
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar new events go into, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar for new events"),
         ]
         if cal_type in ("google", "microsoft"):
             pass  # the shared Google / Microsoft sign-in, no secrets of its own
@@ -554,7 +555,7 @@ class ReadCalendarCommand(IJarvisCommand):
     def all_possible_secrets(self) -> List[IJarvisSecret]:
         return [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar new events go into, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar for new events"),
             JarvisSecret("CALENDAR_USERNAME", "Username/Apple ID for calendar service", "user", "string", friendly_name="Username", show_when={"CALENDAR_TYPE": ["icloud", "caldav"]}),
             JarvisSecret("CALENDAR_PASSWORD", "Password/app-specific password for calendar service", "user", "string", friendly_name="Password", show_when={"CALENDAR_TYPE": ["icloud", "caldav"]}),
             JarvisSecret("CALENDAR_URL", "CalDAV server URL; leave blank for iCloud", "user", "string", required=False, is_sensitive=False, friendly_name="CalDAV server (optional)", show_when={"CALENDAR_TYPE": ["caldav"]}),
@@ -770,6 +771,8 @@ class ReadCalendarCommand(IJarvisCommand):
         # builder ("calendar_name": default_calendar) can reference it. Without
         # this it was a NameError that failed EVERY calendar read on a valid date.
         default_calendar = self._storage.get_secret("CALENDAR_DEFAULT_NAME", scope="user")
+        if calendar_type in ("icloud", "caldav"):
+            default_calendar = "all calendars"  # reads cover every calendar; the setting is for new events
 
         try:
             # Initialize appropriate calendar service. Shared with the
