@@ -265,3 +265,42 @@ def test_microsoft_read_ignores_the_calendar_name(http, monkeypatch):
     cmd._storage.get_secret.side_effect = lambda key, **kw: {
         "CALENDAR_TYPE": "microsoft", "CALENDAR_DEFAULT_NAME": "Calendar"}.get(key)
     assert isinstance(cmd._build_calendar_service(), MicrosoftCalendarService)
+
+
+TWO_CALS = ("<multistatus>"
+            "<response><href>/cal/</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response>"
+            "<response><href>/cal/fam/</href><propstat><prop><displayname>Berardi Family</displayname>"
+            "<resourcetype><collection/><C:calendar/></resourcetype></prop></propstat></response>"
+            "<response><href>/cal/home/</href><propstat><prop><displayname>Home</displayname>"
+            "<resourcetype><collection/><C:calendar/></resourcetype></prop></propstat></response></multistatus>")
+
+
+def _ics(uid, hour):
+    return (f"<multistatus><response><C:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:{uid}\nSUMMARY:{uid}\n"
+            f"DTSTART:20261228T{hour:02d}0000Z\nDTEND:20261228T{hour + 1:02d}0000Z\nEND:VEVENT\nEND:VCALENDAR\n"
+            "</C:calendar-data></response></multistatus>")
+
+
+def test_no_calendar_picked_reads_every_calendar():
+    svc = ICloudCalendarService("u", "p", "", "https://dav.example")
+    svc._authenticated, svc.calendar_home_url = True, "https://dav.example/cal/"
+    reports = {"/cal/fam/": _ics("school", 15), "/cal/home/": _ics("dentist", 9)}
+    asked = []
+
+    def request(method, url, **kw):
+        if method == "PROPFIND":
+            return httpx.Response(207, text=TWO_CALS)
+        asked.append(url)
+        return httpx.Response(207, text=reports[url.removeprefix("https://dav.example")])
+
+    svc.session = SimpleNamespace(request=request)
+    events = svc.read_events(DAY, 1)
+    assert len(asked) == 2
+    assert [e.summary for e in events] == ["dentist", "school"]
+
+
+def test_no_calendar_picked_adds_to_home():
+    svc = ICloudCalendarService("u", "p", "", "https://dav.example")
+    svc.calendar_home_url = "https://dav.example/cal/"
+    svc.session = SimpleNamespace(request=lambda method, url, **kw: httpx.Response(207, text=TWO_CALS))
+    assert svc._resolve_collection_url() == "https://dav.example/cal/home/"
