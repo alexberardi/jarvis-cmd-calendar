@@ -14,6 +14,7 @@ from typing import List
 from urllib.parse import quote
 
 import httpx
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     from jarvis_log_client import JarvisLogger
@@ -54,6 +55,23 @@ def google_access_token() -> str | None:
 def resolve_google_token(storage) -> str | None:
     """Shared sign-in first, then the legacy google_calendar token (until the member re-signs in)."""
     return google_access_token() or storage.get_secret("GOOGLE_ACCESS_TOKEN", scope="user")
+
+
+OTHER_TIMEOUT = 5.0  # a calendar besides the main one; a hung shared calendar mustn't hold up the answer
+
+
+def read_others(fetch, ids: list) -> list:
+    """Read the other calendars at once; one that fails or hangs is skipped (logged)."""
+    def one(cal_id):
+        try:
+            return fetch(cal_id)
+        except CalendarReadError:
+            logger.warning("Skipping a calendar that failed to read")
+            return []
+    if not ids:
+        return []
+    with ThreadPoolExecutor(max_workers=min(8, len(ids))) as pool:
+        return [item for got in pool.map(one, ids) for item in got]
 
 
 def _unique_by_start(events: List[CalendarEvent]) -> List[CalendarEvent]:
@@ -129,18 +147,15 @@ class GoogleCalendarService:
         # The main calendar's errors are the read's; another calendar (a shared one you lost
         # access to, a rate limit) is skipped without calling the sign-in bad.
         items = self._get(f"{BASE_URL}/calendars/{quote(main, safe='@')}/events", params).json().get("items", [])
-        for cal_id in others:
-            try:
-                items += self._get(f"{BASE_URL}/calendars/{quote(cal_id, safe='@')}/events", params).json().get("items", [])
-            except CalendarReadError:
-                self._authenticated = True
-                logger.warning("Skipping a Google calendar that failed to read", calendar_id=cal_id)
+        items += read_others(lambda cal_id: self._get(
+            f"{BASE_URL}/calendars/{quote(cal_id, safe='@')}/events", params, OTHER_TIMEOUT).json().get("items", []), others)
+        self._authenticated = True  # the main calendar answered: a skipped one says nothing about the sign-in
         return _unique_by_start(self._parse_events(items))
 
-    def _get(self, url: str, params: dict) -> httpx.Response:
+    def _get(self, url: str, params: dict, timeout: float = 15.0) -> httpx.Response:
         """GET from the API, or raise CalendarReadError with the reason to tell the person."""
         try:
-            response = httpx.get(url, params=params, headers={"Authorization": f"Bearer {self.access_token}"}, timeout=15.0)
+            response = httpx.get(url, params=params, headers={"Authorization": f"Bearer {self.access_token}"}, timeout=timeout)
         except Exception as e:
             logger.error("Google Calendar request failed", error=str(e))
             raise CalendarReadError(GOOGLE_UNREACHABLE) from e

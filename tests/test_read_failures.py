@@ -202,11 +202,11 @@ def test_google_reads_every_shown_calendar_whatever_the_new_events_one(http):
     assert not any("hidden" in url for _, url, _ in calls)
 
 
-@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("status", [403, 404, httpx.ReadTimeout("hung")])
 def test_google_one_broken_calendar_does_not_hide_the_rest(http, status):
     _, routes = http
     routes["/users/me/calendarList"] = (200, {"items": [{"id": "me@gmail.com", "primary": True}, {"id": "gone@group", "selected": True}]})
-    routes["/calendars/gone@group/events"] = (status, {})
+    routes["/calendars/gone@group/events"] = status if isinstance(status, Exception) else (status, {})
     routes["/calendars/me@gmail.com/events"] = (200, {"items": [
         {"id": "1", "summary": "Lunch", "start": {"dateTime": "2026-12-28T12:00:00Z"}, "end": {"dateTime": "2026-12-28T13:00:00Z"}}]})
     svc = GoogleCalendarService("tok", "", "")

@@ -51,28 +51,26 @@ class MicrosoftCalendarService:
             "endDateTime": _window_edge(start + timedelta(days=look_ahead_days)),
             "$orderby": "start/dateTime",
             "$top": "50",
-            "$select": "id,subject,start,end,isAllDay,location,bodyPreview,showAs",
+            "$select": "id,subject,start,end,isAllDay,location,bodyPreview,showAs,iCalUId",
         }
         # Every calendar, not only the default one (new events still go to the default).
         calendars = self._get_all(f"{BASE_URL}/me/calendars", {"$select": "id,isDefaultCalendar", "$top": "50"})
         # The default calendar's errors are the read's; another one (shared, access lost) is skipped.
         items = self._get_all(f"{BASE_URL}/me/calendarView", window)
-        for cal in calendars:
-            if cal.get("isDefaultCalendar"):
-                continue
-            try:
-                items += self._get_all(f"{BASE_URL}/me/calendars/{quote(cal['id'], safe='')}/calendarView", window)
-            except CalendarReadError:
-                self._authenticated = True
-                logger.warning("Skipping an Outlook calendar that failed to read")
-        return gsvc._unique_by_start(self._parse_events(items))
+        others = [c["id"] for c in calendars if not c.get("isDefaultCalendar")]
+        items += gsvc.read_others(lambda cal_id: self._get_all(
+            f"{BASE_URL}/me/calendars/{quote(cal_id, safe='')}/calendarView", window, gsvc.OTHER_TIMEOUT), others)
+        self._authenticated = True  # the default calendar answered: a skipped one says nothing about the sign-in
+        # Graph gives each calendar's copy of a meeting its own id; iCalUId is the meeting's.
+        unique = {(i.get("iCalUId") or i.get("id"), i.get("start", {}).get("dateTime")): i for i in items}
+        return gsvc._unique_by_start(self._parse_events(list(unique.values())))
 
-    def _get_all(self, url: str | None, params: dict | None) -> list[dict]:
+    def _get_all(self, url: str | None, params: dict | None, timeout: float = 15.0) -> list[dict]:
         """GET every page, or raise CalendarReadError with the reason to tell the person."""
         items: list[dict] = []
         while url:
             try:
-                response = httpx.get(url, params=params, headers=self._headers(), timeout=15.0)
+                response = httpx.get(url, params=params, headers=self._headers(), timeout=timeout)
             except Exception as e:
                 logger.error("Microsoft Graph calendar request failed", error=str(e))
                 raise CalendarReadError(MICROSOFT_UNREACHABLE) from e
