@@ -118,3 +118,10 @@ def test_401_marks_the_sign_in_failed(monkeypatch):
     with pytest.raises(CalendarReadError, match="sign in to Google again"):
         svc.read_events(datetime(2026, 12, 25), 1)
     assert svc._authenticated is False
+
+
+def test_icloud_reads_every_calendar_whatever_the_new_events_calendar():
+    # a picked calendar is only where new events go; "what's on my calendar" reads them all
+    cmd = _cmd({"CALENDAR_TYPE": "icloud", "CALENDAR_USERNAME": "u", "CALENDAR_PASSWORD": "p",
+                "CALENDAR_DEFAULT_NAME": "Demo"})
+    assert cmd._build_calendar_service().calendar_name == ""

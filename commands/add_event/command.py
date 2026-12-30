@@ -209,7 +209,7 @@ class AddEventCommand(IJarvisCommand):
         cal_type = self._get_calendar_type()
         secrets: list[IJarvisSecret] = [
             JarvisSecret("CALENDAR_TYPE", "Calendar service: icloud, google, microsoft (Outlook / Microsoft 365) or caldav (another CalDAV server)", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar Type", enum_values=_CALENDAR_TYPES),
-            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar to use, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Default Calendar"),
+            JarvisSecret("CALENDAR_DEFAULT_NAME", "Calendar new events go into, as named in your calendar app. Leave empty for your main calendar.", "user", "string", required=False, is_sensitive=False, friendly_name="Calendar for new events"),
         ]
         if cal_type in ("google", "microsoft"):
             pass  # the shared Google / Microsoft sign-in, no secrets of its own
