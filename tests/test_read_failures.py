@@ -335,6 +335,31 @@ def test_no_calendar_picked_reads_every_calendar():
     assert [e.summary for e in events] == ["dentist", "school"]
 
 
+def test_calendars_are_read_at_the_same_time():
+    """Each calendar's REPORT is a round trip (~170 ms on iCloud): they overlap, not queue."""
+    import threading
+    import time
+    svc = ICloudCalendarService("u", "p", "", "https://dav.example")
+    svc._authenticated, svc.calendar_home_url = True, "https://p71.example/cal/"
+    inside, most, lock = 0, 0, threading.Lock()
+
+    def request(method, url, **kw):
+        nonlocal inside, most
+        if method == "PROPFIND":
+            return httpx.Response(207, text=TWO_CALS)
+        with lock:
+            inside += 1
+            most = max(most, inside)
+        time.sleep(0.2)
+        with lock:
+            inside -= 1
+        return httpx.Response(207, text=_ics("dentist", 9) if url.endswith("/home/") else "<multistatus></multistatus>")
+
+    svc.session = SimpleNamespace(request=request)
+    assert [e.summary for e in svc.read_events(DAY, 1)] == ["dentist"]
+    assert most == 3
+
+
 def test_no_calendar_picked_adds_to_home():
     svc = ICloudCalendarService("u", "p", "", "https://dav.example")
     svc.calendar_home_url = "https://dav.example/cal/"

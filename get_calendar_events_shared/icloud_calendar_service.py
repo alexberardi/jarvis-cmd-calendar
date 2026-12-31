@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import uuid
 from datetime import datetime, timedelta
 from dataclasses import dataclass
@@ -339,10 +340,15 @@ class ICloudCalendarService:
                         'Depth': '1'
                     }
 
-                    events, answered = [], False
-                    for href in hrefs:
+                    def report(href):
                         url = urljoin(self.calendar_home_url, href)  # the home's host (iCloud: pNN-caldav)
-                        response = self.session.request('REPORT', url, content=calendar_query, headers=headers)
+                        return self.session.request('REPORT', url, content=calendar_query, headers=headers)
+
+                    # One round trip for all calendars, not one after another (each is ~170 ms).
+                    with ThreadPoolExecutor(max_workers=8) as pool:
+                        responses = list(pool.map(report, hrefs))
+                    events, answered = [], False
+                    for href, response in zip(hrefs, responses):
                         if response.status_code in [200, 207]:  # CalDAV returns 207 Multi-Status for successful queries
                             answered = True
                             events.extend(self._parse_calendar_response(response.text, date, end_date))
