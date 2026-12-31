@@ -313,7 +313,7 @@ class AddEventCommand(IJarvisCommand):
             if existing is not None:
                 logger.info("add_event idempotent no-op", idempotency_key=idempotency_key)
                 return CommandResponse.final_response(
-                    context_data={"added": True, "idempotent": True, "message": "That's already on your calendar."}
+                    context_data={"added": True, "idempotent": True, "message": "That's already on your calendar.", "final_reply": True}
                 )
 
         # Map to the service-layer event_data keys.
@@ -344,7 +344,7 @@ class AddEventCommand(IJarvisCommand):
             )
 
         return CommandResponse.final_response(
-            context_data={"added": True, "message": "Added to your calendar."}
+            context_data={"added": True, "message": "Added to your calendar.", "final_reply": True}
         )
 
     def _write_event(self, event_data: dict) -> tuple[bool, str | None]:

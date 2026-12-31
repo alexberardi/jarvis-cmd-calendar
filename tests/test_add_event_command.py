@@ -204,6 +204,7 @@ def test_create_event_writes_to_icloud_with_mapped_keys(backend):
 
     assert response.success is True
     assert response.context_data["added"] is True
+    assert response.context_data["final_reply"] is True
 
     assert len(_FakeICloudService.instances) == 1
     svc = _FakeICloudService.instances[-1]
@@ -275,6 +276,7 @@ def test_create_event_is_idempotent_on_repeat_key(backend):
 
     assert first.success is True
     assert second.success is True
+    assert second.context_data["final_reply"] is True
     # The write happened exactly once; the second call short-circuited on the
     # stored idempotency record and never touched the calendar service.
     assert len(_FakeICloudService.instances) == 1
