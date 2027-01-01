@@ -858,6 +858,7 @@ class ReadCalendarCommand(IJarvisCommand):
                 # voice fast-path speaks it directly (skipping the formatting
                 # LLM, which otherwise risks generic filler like "Task completed.").
                 ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + self._fallback_note(calendar_service, speaker_user_id) + _compose_calendar_message(formatted_events, date_display)
+                ctx["final_reply"] = True  # the whole reply: jarvisd skips the second model call
                 return CommandResponse.follow_up_response(context_data=ctx)
             else:
                 # No events found
@@ -876,6 +877,7 @@ class ReadCalendarCommand(IJarvisCommand):
                     "date_display": date_display,
                 }
                 ctx["message"] = self._connection_note(calendar_service, speaker_user_id) + self._fallback_note(calendar_service, speaker_user_id) + f"You have nothing on your calendar for {date_display}."
+                ctx["final_reply"] = True  # the whole reply: jarvisd skips the second model call
                 return CommandResponse.follow_up_response(context_data=ctx)
 
         except Exception as e:
